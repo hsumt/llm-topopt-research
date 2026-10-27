@@ -27,11 +27,50 @@ from project.prompts import (
 
 
 T = TypeVar("T", bound=BaseModel)
-MODEL = os.getenv("FORMULATION_MODEL") or "claude-sonnet-4-6"
+PROVIDER = (os.getenv("FORMULATION_PROVIDER") or "anthropic").strip().lower()
+MODEL = os.getenv("FORMULATION_MODEL") or ("claude-sonnet-4-6" if PROVIDER == "anthropic" else "")
 CACHE_DIR = Path(__file__).resolve().parents[1] / "artifacts" / "cache" / "formulation"
 
 
 def _client():
+    if PROVIDER == "azure":
+        api_key = os.getenv("AZURE_OPENAI_API_KEY")
+        endpoint = (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip().rstrip("/")
+        if not api_key or not endpoint or not MODEL:
+            raise ModelCallError(
+                "missing_azure_config",
+                "Azure Foundry needs AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, and FORMULATION_MODEL.",
+                "Set these in the container environment and recreate the app container.",
+                "not_sent",
+            )
+        if not endpoint.startswith("https://") or (
+            "/openai/" in endpoint and not endpoint.endswith("/openai/v1")
+        ) or "/api/projects/" in endpoint:
+            raise ModelCallError(
+                "invalid_azure_endpoint", "The Azure inference endpoint is not a valid v1 base URL.",
+                "Use the resource endpoint (not a project URL), optionally ending in /openai/v1/.",
+                "not_sent",
+            )
+        base_url = endpoint + "/" if endpoint.endswith("/openai/v1") else endpoint + "/openai/v1/"
+        try:
+            from openai import OpenAI
+        except ImportError:
+            raise ModelCallError(
+                "sdk_unavailable", "The OpenAI Python SDK is unavailable in this runtime.",
+                "Add the openai dependency to the Docker image and rebuild it.", "not_sent",
+            ) from None
+        try:
+            return OpenAI(api_key=api_key, base_url=base_url, timeout=45.0, max_retries=0)
+        except Exception:
+            raise ModelCallError(
+                "client_configuration_failed", "The Azure client could not be initialized.",
+                "Check the endpoint and container environment.", "not_sent",
+            ) from None
+    if PROVIDER != "anthropic":
+        raise ModelCallError(
+            "unknown_provider", "FORMULATION_PROVIDER must be 'anthropic' or 'azure'.",
+            "Correct FORMULATION_PROVIDER and restart the app.", "not_sent",
+        )
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key:
         raise ModelCallError(
@@ -80,6 +119,8 @@ def _cache_key(
     request = {
         "step": step,
         "model": MODEL,
+        "provider": PROVIDER,
+        "endpoint": os.getenv("AZURE_OPENAI_ENDPOINT", "") if PROVIDER == "azure" else "",
         "prompt": prompt,
         "payload": payload,
     }
@@ -133,7 +174,7 @@ def _validate_response(response_text: str, output_type: type[T]) -> T:
         data = _extract_json(response_text)
     except (ValueError, TypeError):
         raise ModelCallError(
-            "invalid_json", "Claude responded, but its answer was not usable JSON.",
+            "invalid_json", "The model responded, but its answer was not usable JSON.",
             "Retry the AI step. Your existing request and specification have been kept.",
             "response_received", True,
         ) from None
@@ -141,7 +182,7 @@ def _validate_response(response_text: str, output_type: type[T]) -> T:
         return output_type.model_validate(data)
     except ValidationError:
         raise ModelCallError(
-            "invalid_schema", "Claude responded, but its answer did not match the required specification format.",
+            "invalid_schema", "The model responded, but its answer did not match the required specification format.",
             "Retry the AI step. If this persists, check model and schema compatibility; "
             "your existing request and specification have been kept.",
             "response_received", True,
@@ -159,7 +200,7 @@ def _call_model(
     # The call record goes to the formulation trace whether the call succeeds or fails;
     # it holds the reply text but never exception text.
     key = _cache_key(step, prompt, payload)
-    call = {"step": step, "model": MODEL, "cache_key": key, "cache_hit": False, "payload": payload,
+    call = {"step": step, "model": MODEL, "provider": PROVIDER, "cache_key": key, "cache_hit": False, "payload": payload,
             "reply": None, "stop_reason": None, "tokens": None}
     started = time.monotonic()
     try:
@@ -208,46 +249,61 @@ def _call_model_once(call: dict, *, key: str, step: str, prompt: str, payload: d
 
     client = _client()
     try:
-        response = client.messages.create(
-            model=MODEL,
-            max_tokens=max_tokens,
-            system=prompt,
-            messages=[
-                {"role": "user", "content": json.dumps(payload, separators=(",", ":"))}
-            ],
-        )
+        if PROVIDER == "azure":
+            response = client.chat.completions.create(
+                model=MODEL,
+                max_completion_tokens=max_tokens,
+                messages=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": json.dumps(payload, separators=(",", ":"))},
+                ],
+            )
+            usage = getattr(response, "usage", None)
+            choice = response.choices[0] if response.choices else None
+            stop_reason = getattr(choice, "finish_reason", None)
+            response_text = (getattr(getattr(choice, "message", None), "content", None) or "")
+            input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+            output_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+        else:
+            response = client.messages.create(
+                model=MODEL,
+                max_tokens=max_tokens,
+                system=prompt,
+                messages=[
+                    {"role": "user", "content": json.dumps(payload, separators=(",", ":"))}
+                ],
+            )
+            usage = getattr(response, "usage", None)
+            stop_reason = getattr(response, "stop_reason", None)
+            response_text = "".join(
+                block.text for block in (getattr(response, "content", None) or [])
+                if getattr(block, "type", None) == "text" and isinstance(getattr(block, "text", None), str)
+            )
+            input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+            output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
     except Exception as error:
-        raise classify_provider_error(error) from None
+        raise classify_provider_error(error, provider=PROVIDER) from None
 
-    usage = getattr(response, "usage", None)
-    stop_reason = getattr(response, "stop_reason", None)
     call.update(stop_reason=stop_reason,
-                tokens={"in": getattr(usage, "input_tokens", None), "out": getattr(usage, "output_tokens", None)})
-    response_text = "".join(
-        block.text for block in (getattr(response, "content", None) or [])
-        if getattr(block, "type", None) == "text" and isinstance(getattr(block, "text", None), str)
-    )
+                tokens={"in": input_tokens, "out": output_tokens})
     # The trace keeps the reply even when it is partial or empty; the errors below are raised either way.
     call["reply"] = response_text
 
-    if stop_reason == "max_tokens":
+    if stop_reason in {"max_tokens", "length"}:
         raise ModelCallError(
-            "truncated_response", "Claude's response reached its output limit before it finished.",
+            "truncated_response", "The model's response reached its output limit before it finished.",
             "Retry the AI step. If it repeats, increase this stage's output allowance "
             "or shorten the request while retaining the engineering requirements.",
             "response_received", True,
         )
     if not response_text.strip():
         raise ModelCallError(
-            "empty_response", "Claude returned no text that could be read as a specification.",
+            "empty_response", "The model returned no text that could be read as a specification.",
             "Retry the AI step. Your existing request and specification have been kept.",
             "response_received", True,
         )
 
     result = _validate_response(response_text, output_type)
-
-    input_tokens = int(usage.input_tokens)
-    output_tokens = int(usage.output_tokens)
 
     try:
         _write_cache(key, response_text, input_tokens, output_tokens)

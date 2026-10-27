@@ -45,7 +45,8 @@ Rules:
   a numerical model. If the engineer says there are no manufacturing
   requirements, leave `manufacturing` empty.
 - Assumptions: only assumptions the engineer explicitly states that no other
-  field captures. Never your own interpretations.
+  field captures. Never your own interpretations. Do not repeat known load
+  geometry, material parameters, or the stress exponent in assumptions.
 - No solver settings: mesh size, penalties, filters, optimizer settings,
   tolerances or iteration limits.
 - Keep names and descriptions short; no explanatory prose.
@@ -72,7 +73,9 @@ Rules:
   templates, element types or numerical settings.
 - Do not ask again for anything the engineer supplied or answered in
   prior_rounds. Use prior_rounds to notice requirements that the parser or an
-  earlier edit dropped.
+  earlier edit dropped. In particular, do not ask to confirm an explicitly
+  supplied p-norm exponent or the position of a band already specified at
+  the UPPER end of a known edge with a stated height.
 - Interfaces: ask how the real attachment behaves rather than for a
   boundary-condition label. For a solid or plate model, discuss translations, not
   rotational degrees of freedom.
@@ -125,6 +128,10 @@ Rules:
   if the engineer's own answer states or adopts it; an empty answer adopts
   nothing.
 - If an answer is insufficient, make no edit for it.
+- Geometry load_patch is SCALAR band HEIGHT, never a y-range: y=36 to 40 mm
+  at the upper tip means {{"value": 4, "unit": "mm"}}.
+- Put the explicitly stated stress p-norm exponent in optimization.p_norm_exponent,
+  not assumptions. Do not duplicate engineering inputs in assumptions.
 - Paths point into the supplied ProblemSpec. Field names are fixed by the schema;
   new keys are allowed only inside geometry.parameters and
   materials[i].properties, each as a complete Value (value and unit).
@@ -158,8 +165,9 @@ code reports what the solver cannot implement.
   close; "preserved_void" when they must stay.
 - Geometry parameters, each a Value with a length unit: {", ".join(lbracket.GEOMETRY_ORDER)}.
   hole_centers is {lbracket.HOLES} [x, y] pairs in one length unit. load_patch is
-  the height of the loaded band at the upper end of the horizontal-arm tip edge,
-  through the full thickness. Never infer a dimension from a name. A governing
+  one SCALAR height of the loaded band at the upper end of the horizontal-arm
+  tip edge, through the full thickness. For y=36..40 mm, store load_patch as
+  {{"value": 4, "unit": "mm"}}, NEVER as [36, 40]. A governing
   CAD model or drawing that is named but not supplied goes in
   geometry.authoritative_source.
 - Regions (name = role): {regions}. Use these names for these meanings and no
@@ -170,9 +178,14 @@ code reports what the solver cannot implement.
 - Material: one uniform material with region "{lbracket.DOMAIN}" and properties E (stress
   unit) and nu (no unit). A material name does not supply E or nu. A named
   datasheet goes in materials[0].data_source.
-- Support: a clamp over the whole top edge of the vertical arm is location
-  "{lbracket.SUPPORT_REGION}", kind "{lbracket.SUPPORT_KIND}", components {components}. Other restraints keep
-  their own meaning.
+- Support: zero-displacement restraints on the top edge of the vertical arm use
+  location "{lbracket.SUPPORT_REGION}", kind "{lbracket.SUPPORT_KIND}", with
+  components chosen from ["x", "y"]. For a partial clamp or separately named support
+  segments, set each boundary_conditions[i].interval to a Value of the form
+  {{"value": [x_start, x_end], "unit": "mm"}}, measured along the top edge
+  from x=0; omit interval only if the whole top-arm edge is explicitly restrained.
+  Do not infer interval dimensions. Other edges and support physics retain their
+  own wording and must not be silently transformed into a top-arm clamp.
 - Load: one total force spread uniformly over the tip band is location
   "{lbracket.LOAD_REGION}", kind "{lbracket.LOAD_KIND}", magnitude {{"value": [Fx, Fy], "unit": force
   unit}}, or a positive scalar with direction {directions}. A pressure or point
@@ -181,7 +194,9 @@ code reports what the solver cannot implement.
   "{lbracket.DESIGN_VARIABLE}".
 - Volume: quantity "{lbracket.VOLUME_QUANTITY}", relation "<=", region "{lbracket.REFERENCE_REGION}" only when
   the reference is the full L domain excluding the cut.
-- Stress: optimization.stress_requirement "{lbracket.VOLUME_ONLY}" only when no stress
+- Stress: record an explicitly stated p-norm exponent in optimization.p_norm_exponent
+  as an integer (e.g. 6), not an assumption. The field is optional if not stated.
+  optimization.stress_requirement "{lbracket.VOLUME_ONLY}" only when no stress
   constraint is wanted; "{lbracket.PNORM_LIMIT}" only for the calibrated volume-averaged
   p = {lbracket.P_NORM:g} norm, with a constraint quantity "{lbracket.STRESS_QUANTITY}", relation "<=",
   region "{lbracket.REFERENCE_REGION}" and a limit with a stress unit. Yield or peak stress is a
@@ -191,7 +206,32 @@ code reports what the solver cannot implement.
 """
 
 
-SOLVER_CONTRACT = solver_contract()
+SOLVER_CONTRACT = solver_contract() + """
+
+General rectangular 2D level-set contract (independent of the L-bracket template):
+- For a plain rectangular plate design domain with evolving initial circular voids,
+  geometry.template = "rectangle2d_levelset", physical_dimension = 2,
+  hole_role = "initial_void". Required geometry.parameters, with explicit length
+  units: lx, ly, thickness, hole_radius, hole_centers (list of [x,y] pairs).
+  No corner cut, passive masks or preserved holes are supported in this template.
+- Supports may be on any exterior edge: boundary_conditions[i].location is
+  "left", "right", "top", or "bottom", kind = "clamped", components
+  chosen from ["x", "y"], interval = {"value":[start,end],"unit":"mm"}.
+  For a single node roller/pin, use kind "clamped", location "point",
+  point = {"value":[x,y],"unit":"mm"} and explicit components.
+  Do not invent endpoints or infer symmetry from a named benchmark.
+- One uniform total force on an explicit outside boundary patch: loads[0]
+  has kind "total_force", location = "left"/"right"/"top"/"bottom",
+  interval = {"value":[start,end],"unit":"mm"}, magnitude with
+  explicit N/kN or supported units, and in-plane components or direction.
+  A point load is NOT equivalent to a finite traction patch.
+- Minimize compliance. Design variable is "material_distribution" or "level_set".
+  optimization constraints: volume_fraction <= ... in region "domain".
+  Stress (if required) only calibrated p=6 stress_p_norm <= ... in "domain".
+- Supports, loads, hole seeds and geometry must all be geometrically feasible.
+  The deterministic capability check evaluates these; unsupported or incomplete
+  requirements remain unsupported. The L-bracket remains separately supported.
+"""
 
 # Each step's prompt, as (name, text) parts in the order they are sent.
 PARTS = {

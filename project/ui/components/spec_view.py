@@ -175,6 +175,10 @@ def _supports(conditions: list[dict]) -> None:
             line += f", components {md(', '.join(map(str, condition['components'])))}"
         if quantity(condition.get("value")):
             line += f", value {md(quantity(condition['value']))}"
+        if quantity(condition.get("interval")):
+            line += f", edge interval {md(quantity(condition['interval']))}"
+        if quantity(condition.get("point")):
+            line += f", point {md(quantity(condition['point']))}"
         lines.append(line)
     _bullets(lines)
 
@@ -192,6 +196,8 @@ def _loads(loads: list[dict]) -> None:
             line += f", direction {md(load['direction'])}"
         if load.get("load_case"):
             line += f", load case {md(load['load_case'])}"
+        if quantity(load.get("interval")):
+            line += f", edge interval {md(quantity(load['interval']))}"
         lines.append(line)
     _bullets(lines)
 

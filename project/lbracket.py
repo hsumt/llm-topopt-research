@@ -136,6 +136,8 @@ def _fraction(value: Value) -> float:
 
 def assess_spec(spec: ProblemSpec) -> SpecAssessment:
     """Return a config only if every required decision is represented and valid."""
+    if spec.geometry is not None and spec.geometry.template == RECT_TEMPLATE:
+        return assess_rectangle(spec)
     issues: list[Issue] = []
     questions: list[Question] = []
     config_values: dict = {}
@@ -265,22 +267,62 @@ def assess_spec(spec: ProblemSpec) -> SpecAssessment:
         add("support", "boundary_conditions", "The mounting behavior has not been specified.",
             question="How does the top of the vertical arm attach to the frame? Identify the restrained area and which translations it prevents (x and/or y); describe any motion it permits.",
             example=_SUPPORT_EXAMPLE)
-    elif len(spec.boundary_conditions) != 1:
-        add("support", "boundary_conditions", "Only one full top-arm clamp is supported.", kind="unsupported")
     else:
-        bc = spec.boundary_conditions[0]
-        if not bc.kind or not bc.location or not bc.components:
-            add("support", "boundary_conditions", "The support location or translational restraint behavior is missing.",
-                question="What motion does the mounting interface prevent? Specify whether the whole top edge is held at zero displacement in x and y, or describe the actual restraint and any permitted motion.",
-                example=_SUPPORT_EXAMPLE)
-        elif bc.location != SUPPORT_REGION or _token(bc.kind) not in {SUPPORT_KIND, "fixed"} or sorted(bc.components) != sorted(SUPPORT_COMPONENTS):
-            add("support", "boundary_conditions", "The connected solver supports only a clamp holding the entire top edge of the vertical arm at zero displacement in x and y. The requested mounting behavior needs a different support implementation.", kind="unsupported")
-        if bc.value is not None:
-            try:
-                if _scalar(bc.value, LENGTH_TO_M) != 0:
-                    raise ValueError("nonzero displacement")
-            except ValueError:
-                add("support_value", "boundary_conditions.0.value", "Only zero prescribed displacement is supported.", kind="unsupported")
+        support_segments = []
+        all_supported = True
+        arm_length = config_values.get("lx_m", 0.0) - config_values.get("cut_length_m", 0.0)
+        for i, bc in enumerate(spec.boundary_conditions):
+            field = f"boundary_conditions.{i}"
+            if not bc.kind or not bc.location or not bc.components:
+                all_supported = False
+                add(f"support_{i}", field, "The support location or restrained translations are missing.",
+                    question="Specify the support's edge, its restrained x/y translations, and its actual extent.",
+                    example=_SUPPORT_EXAMPLE)
+                continue
+            if (bc.location != SUPPORT_REGION or _token(bc.kind) not in {SUPPORT_KIND, "fixed", "zero_displacement"}
+                    or not set(bc.components).issubset(set(SUPPORT_COMPONENTS))
+                    or len(set(bc.components)) != len(bc.components)):
+                all_supported = False
+                add(f"support_{i}", field,
+                    "Only zero-displacement restraints in x and/or y on the top arm are supported; other edges, prescribed displacements, springs and contact remain unsupported.",
+                    kind="unsupported")
+                continue
+            if bc.value is not None:
+                try:
+                    if _scalar(bc.value, LENGTH_TO_M) != 0:
+                        raise ValueError("nonzero displacement")
+                except ValueError:
+                    all_supported = False
+                    add(f"support_value_{i}", field + ".value", "Only zero prescribed displacement with length units is supported.", kind="unsupported")
+                    continue
+            if bc.interval is None:
+                if len(spec.boundary_conditions) > 1:
+                    all_supported = False
+                    add(f"support_extent_{i}", field + ".interval",
+                        "Each of multiple support regions needs its own explicit [x_start, x_end] interval with units.", kind="data")
+                    continue
+                if arm_length <= 0:
+                    # Other geometry issues already block configuration creation.
+                    continue
+                start, end = 0.0, arm_length
+            else:
+                try:
+                    endpoints = bc.interval.value
+                    if not isinstance(endpoints, (list, tuple)) or len(endpoints) != 2:
+                        raise ValueError("must be a two-element [x_start, x_end] array")
+                    scale = _factor(bc.interval, LENGTH_TO_M)
+                    start, end = (_number(value) * scale for value in endpoints)
+                except (ValueError, TypeError) as error:
+                    all_supported = False
+                    add(f"support_extent_{i}", field + ".interval", "Support interval " + str(error), kind="data")
+                    continue
+            support_segments.append((start, end, tuple(bc.components)))
+        if all_supported and support_segments:
+            # Preserve exact historical config semantics for the old full clamp.
+            if not (len(support_segments) == 1 and
+                    support_segments[0][:2] == (0.0, arm_length) and
+                    set(support_segments[0][2]) == set(SUPPORT_COMPONENTS)):
+                config_values["support_segments_m"] = tuple(support_segments)
 
     if not spec.loads:
         add("load", "loads", "The load is missing.",
@@ -338,6 +380,11 @@ def assess_spec(spec: ProblemSpec) -> SpecAssessment:
                                                           "rewritten_by": "assess.merge_patch_load"}
 
     optimization = spec.optimization
+    if optimization is not None and optimization.p_norm_exponent is not None:
+        if optimization.stress_requirement != PNORM_LIMIT or optimization.p_norm_exponent != int(P_NORM):
+            add("p_norm_exponent", "optimization.p_norm_exponent",
+                f"This backend implements only the calibrated p={P_NORM:g} stress norm; the explicitly requested exponent differs or no p-norm constraint was selected.",
+                kind="unsupported")
     if optimization is None:
         add("optimization", "optimization", "Objective and constraints are missing.",
             question="Should compliance be minimized with what volume fraction of the L domain, and is a stress constraint required?")
@@ -479,3 +526,141 @@ def reference_spec() -> ProblemSpec:
                          "constraints": [{"quantity": VOLUME_QUANTITY, "relation": "<=", "region": REFERENCE_REGION, "limit": {"value": c.volume_fraction}},
                                          {"quantity": STRESS_QUANTITY, "relation": "<=", "region": REFERENCE_REGION, "limit": {"value": c.stress_limit_pa, "unit": "Pa"}}]},
     })
+
+# Rectangle formulation translation. The existing L-bracket contract is preserved;
+# this additional template uses the *same* finite-element and level-set solver.
+RECT_TEMPLATE = "rectangle2d_levelset"
+
+
+def assess_rectangle(spec: ProblemSpec) -> SpecAssessment:
+    from project.solver.lbracket2d.config import LBracket2DConfig
+    issues: list[Issue] = []
+    cfg = {"domain_kind": "rectangle", "cut_length_m": 0.0, "nelx": 60}
+
+    def reject(field, why, kind="unsupported"):
+        issues.append(Issue(key=CODE_KEY_PREFIX + "rectangle_" + field.replace(".", "_"),
+                            field=field, description=why, kind=kind))
+
+    if spec.problem_kind != "optimization": reject("problem_kind", "Only optimization is supported")
+    g = spec.geometry
+    if g is None or g.template != RECT_TEMPLATE or g.physical_dimension != 2:
+        reject("geometry.template", "Expected a 2D rectangular design-domain template")
+        return SpecAssessment(config=None,issues=issues,questions=[])
+    if g.hole_role != HOLE_ROLE:
+        reject("geometry.hole_role", "Only evolving initial holes are supported")
+    valid_fields={"lx", "ly", "thickness", "hole_radius", "hole_centers"}
+    if set(g.parameters) - valid_fields or any(r.role not in {"design","initial_void","load","support"} for r in g.regions):
+        reject("geometry", "An additional geometric or protected region is not implemented")
+    for name,target in (("lx","lx_m"),("ly","ly_m"),("thickness","thickness_m"),("hole_radius","hole_radius_m")):
+        if name not in g.parameters:
+            reject("geometry.parameters."+name,"Required geometric size is missing", "data")
+        else:
+            try: cfg[target]=_scalar(g.parameters[name],LENGTH_TO_M)
+            except ValueError: reject("geometry.parameters."+name,"Invalid geometry value or length unit", "data")
+    try:
+        v=g.parameters["hole_centers"]
+        scale=_factor(v,LENGTH_TO_M)
+        cfg["hole_centers_m"]=tuple(tuple(_number(x)*scale for x in pair) for pair in v.value)
+    except (KeyError,TypeError,ValueError):
+        reject("geometry.parameters.hole_centers","Initial hole centers must be coordinate pairs with length units", "data")
+    ph=spec.physics
+    if ph is None or ph.family!=FAMILY or _token(ph.regime)!=REGIME or _token(ph.representation) not in {"",REPRESENTATION,"plane_stress"}:
+        reject("physics","The rectangular backend supports static small-strain plane-stress linear elasticity only")
+    if len(spec.materials)!=1:
+        reject("materials","Exactly one uniform isotropic material is required")
+    else:
+        mat=spec.materials[0]
+        if mat.region not in {None,"domain"} or set(mat.properties)-{"E","nu"}:
+            reject("materials","Only E and nu of one uniform material are supported")
+        for key,dest in (("E","youngs_modulus_pa"),("nu","poisson_ratio")):
+            try:
+                cfg[dest]=(_scalar(mat.properties[key],STRESS_TO_PA) if key=="E" else _fraction(mat.properties[key]))
+            except (KeyError,ValueError): reject("materials."+key,"Required material property is missing/invalid","data")
+    edges=[];points=[]
+    if not spec.boundary_conditions:
+        reject("boundary_conditions","At least one support is required","data")
+    for i,bc in enumerate(spec.boundary_conditions):
+        field=f"boundary_conditions.{i}"
+        if _token(bc.kind) not in {"clamped","fixed","zero_displacement"} or not bc.components or not set(bc.components)<={"x","y"}:
+            reject(field,"Only zero prescribed x/y translations are implemented")
+            continue
+        if bc.value is not None:
+            try:
+                if _scalar(bc.value,LENGTH_TO_M)!=0: raise ValueError()
+            except ValueError:
+                reject(field+".value","Only zero-displacement restraints are implemented")
+                continue
+        if bc.point is not None and bc.interval is None:
+            try:
+                fact=_factor(bc.point,LENGTH_TO_M)
+                x,y=bc.point.value
+                points.append((_number(x)*fact,_number(y)*fact,tuple(bc.components)))
+            except (TypeError,ValueError): reject(field+".point","Point support requires a coordinate pair and length unit","data")
+        elif bc.location in {"left","right","top","bottom"} and bc.interval is not None and bc.point is None:
+            try:
+                fact=_factor(bc.interval,LENGTH_TO_M)
+                a,b=bc.interval.value
+                edges.append((bc.location,_number(a)*fact,_number(b)*fact,tuple(bc.components)))
+            except (TypeError,ValueError): reject(field+".interval","Edge support requires [start,end] and length unit","data")
+        else:
+            reject(field,"Supports require an edge with explicit interval or a point coordinate", "data")
+    cfg["edge_supports_m"]=tuple(edges)
+    cfg["point_supports_m"]=tuple(points) if points else None
+    if len(spec.loads)!=1:
+        reject("loads","Exactly one uniformly distributed total force is currently supported")
+    else:
+        load=spec.loads[0]
+        if load.kind != LOAD_KIND or load.location not in {"left","right","top","bottom"}:
+            reject("loads.0","Only an edge-distributed total force is currently supported")
+        else: cfg["traction_edge"]=load.location
+        try:
+            factor=_factor(load.interval,LENGTH_TO_M)
+            a,b=load.interval.value
+            a,b=_number(a)*factor,_number(b)*factor
+            cfg["traction_interval_m"]=(a,b)
+            cfg["load_patch_m"]=round(b-a,12)
+        except (TypeError,ValueError,AttributeError): reject("loads.0.interval","The traction edge interval must be an explicit [start,end] length", "data")
+        try:
+            factor=_factor(load.magnitude,FORCE_TO_N)
+            raw=load.magnitude.value
+            if isinstance(raw,(tuple,list)) and len(raw)==2:
+                cfg["force_n"]=tuple(_number(v)*factor for v in raw)
+            else:
+                direction=FORCE_DIRECTIONS[load.direction]
+                cfg["force_n"]=tuple(_number(raw)*factor*v for v in direction)
+        except (TypeError,ValueError,KeyError,AttributeError): reject("loads.0.magnitude","The total load needs numeric in-plane force components with units","data")
+    opt=spec.optimization
+    if opt is None:
+        reject("optimization","Objective and constraints are required","data")
+    else:
+        if opt.design_variable not in {DESIGN_VARIABLE,"level_set"}:
+            reject("optimization.design_variable","Only evolving material/level-set design is implemented")
+        if len(opt.objectives)!=1 or opt.objectives[0].sense!="minimize" or opt.objectives[0].quantity!=OBJECTIVE:
+            reject("optimization.objectives","Only single-case compliance minimization is implemented")
+        if opt.p_norm_exponent is not None and opt.p_norm_exponent!=int(P_NORM):
+            reject("optimization.p_norm_exponent","Only p=6 is implemented")
+        vol=[c for c in opt.constraints if c.quantity==VOLUME_QUANTITY]
+        stress=[c for c in opt.constraints if c.quantity==STRESS_QUANTITY]
+        if len(vol)!=1 or vol[0].relation!="<=" or vol[0].region!="domain":
+            reject("optimization.constraints","One volume-fraction bound over the entire rectangular domain is required")
+        else:
+            try: cfg["volume_fraction"]=_fraction(vol[0].limit)
+            except (TypeError,ValueError): reject("optimization.constraints","Missing/invalid volume fraction","data")
+        if opt.stress_requirement==VOLUME_ONLY and not stress:
+            cfg["stress_limit_pa"]=None
+        elif opt.stress_requirement==PNORM_LIMIT and len(stress)==1 and stress[0].region=="domain" and stress[0].relation=="<=":
+            try: cfg["stress_limit_pa"]=_scalar(stress[0].limit,STRESS_TO_PA)
+            except (TypeError,ValueError): reject("optimization.constraints","Missing/invalid calibrated p-norm upper bound","data")
+        else:
+            reject("optimization.stress_requirement","Only volume-only or calibrated p=6 stress p-norm constraints are implemented")
+        if len(opt.constraints)!=len(vol)+len(stress):
+            reject("optimization.constraints","An additional unsupported optimization constraint was requested")
+    if spec.assumptions or (spec.manufacturing and (spec.manufacturing.process or spec.manufacturing.requirements)):
+        reject("assumptions","Unmapped assumptions/manufacturing requirements cannot be enforced")
+    if issues:
+        return SpecAssessment(config=None,issues=issues,questions=[])
+    try:
+        return SpecAssessment(config=LBracket2DConfig.from_dict(cfg),issues=[],questions=[])
+    except (ValueError,TypeError) as e:
+        reject("config",str(e),"data")
+        return SpecAssessment(config=None,issues=issues,questions=[])

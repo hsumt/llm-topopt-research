@@ -3,6 +3,7 @@ from project.ai import parse_problem, resolve_answers, review_problem
 from project.ai_errors import ModelCallError, classify_error
 from project.lbracket import MAX_QUESTIONS, assess_spec, combine_review
 from project.models import ModelFailure, ProblemSpec, Resolution, Review, Revision, Session
+from project.spec_normalization import normalize_spec, source_alignment_issues
 
 
 UNPARSED_NAME = "Unparsed request"   # name of the placeholder spec before a successful parse
@@ -81,7 +82,9 @@ def parse_succeeded(session: Session) -> bool:
 def ready_to_try(session: Session) -> bool:
     if session.failure is not None or not parse_succeeded(session):
         return False
-    return assess_spec(session.spec).ready and not any(issue.blocking for issue in session.review.issues)
+    return (assess_spec(session.spec).ready
+            and not source_alignment_issues(session.spec, session.original_request)
+            and not any(issue.blocking for issue in session.review.issues))
 
 
 def _failed(session: Session, step: str, error: Exception) -> Session:
@@ -106,6 +109,9 @@ def start_session(request: str, context: str | None = None) -> Session:
     except Exception as error:
         return _failed(fallback, "parse", error)
     trace.parsed(spec)
+    spec, changes = normalize_spec(spec, original_request=request)
+    if changes:
+        trace.normalized(spec, changes)
     session = Session(original_request=request, context=context, spec=spec,
                       review=combine_review(spec, Review(), interim=True), usage=[parse_usage],
                       parse_completed=True)
@@ -144,6 +150,9 @@ def answer_questions(session: Session, answers: dict[str, str]) -> Session:
             request_state="not_sent" if resolve_usage.cache_hit else "response_received", retryable=True,
         ))
     trace.applied(session.spec, resolution, new_spec)
+    new_spec, changes = normalize_spec(new_spec, original_request=session.original_request)
+    if changes:
+        trace.normalized(new_spec, changes)
     revision = Revision(questions=session.review.questions, answers=answers, resolution=resolution)
     revisions = [*session.revisions, revision]
     trace.next_round(len(revisions))
@@ -168,6 +177,14 @@ def _review(session: Session) -> Session:
     return candidate.model_copy(update={"review": combine_review(candidate.spec, review),
                                         "usage": [*candidate.usage, review_usage],
                                         "failure": None, "parse_completed": True})
+
+
+def refresh_review(session: Session) -> Session:
+    """Explicit, user-requested fresh engineering review; uses an AI call.
+
+    Rechecking numerical fields is separate, and remains free of model calls.
+    """
+    return _review(session)
 
 
 def retry_failure(session: Session) -> Session:

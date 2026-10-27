@@ -3,8 +3,8 @@ import matplotlib.pyplot as plt
 import streamlit as st
 
 from project.ui import api, routes
-from project.ui.components import (failure_view, gap_report, issues_view, job_status, plan_view, result_view,
-                                   questions_form, spec_view, usage_view)
+from project.ui.components import (diagnostics, job_status, plan_view, result_view,
+                                   questions_form, spec_view)
 from project.ui.components.spec_view import md
 
 NEXT = {
@@ -66,12 +66,35 @@ def _precheck(formulation, check) -> None:
         if state == "ready" and st.button("Review and approve", type="primary", icon=":material/task_alt:"):
             st.switch_page(routes.APPROVAL, query_params={"fids": fid})
         return
-    issues_view.render(check.blockers)
-    gap_report.render(check.blockers.get("unsupported") or [])
+    diagnostics.render_issues(check.blockers)
+    diagnostics.render_gaps(check.blockers.get("unsupported") or [])
     issues = any(check.blockers.values())
     if not issues and not check.questions:
         st.info("The check did not pass, but no specific issue was recorded."
                 + (" Add information or a correction below." if state in EDITABLE else ""))
+    if state in ("needs_input", "unsupported"):
+        st.caption("If the solver contract was recently updated, refresh deterministic checks "
+                   "without another model request.")
+        if st.button("Recheck locally (no AI call)", key=f"recheck_{fid}", icon=":material/refresh:"):
+            try:
+                api.recheck(fid)
+            except (ValueError, RuntimeError) as error:
+                st.error(str(error))
+            else:
+                st.rerun()
+    # A local recheck retains prior reviewer concerns. Offer one explicit paid
+    # re-review rather than hiding unresolved engineering questions.
+    model_blockers = any(item.origin == "model" for group in check.blockers.values() for item in group)
+    if state in ("needs_input", "unsupported") and model_blockers:
+        st.caption("Local recheck does not clear existing AI reviewer questions. "
+                   "After the numerical fields are corrected, refresh the review explicitly if needed.")
+        if st.button("Refresh engineering reviewer (AI call)", key=f"refresh_review_{fid}"):
+            try:
+                api.refresh_reviewer(fid)
+            except (ValueError, RuntimeError) as error:
+                st.error(str(error))
+            else:
+                st.rerun()
     if state != "needs_input":
         return
     if not check.questions:
@@ -268,7 +291,7 @@ def _history(formulation) -> None:
 
 def _usage(session) -> None:
     with st.expander("Model usage"):
-        usage_view.render(session.usage)
+        diagnostics.render_usage(session.usage)
 
 
 def _abandon(fid: str) -> None:
@@ -308,7 +331,7 @@ if state == "working":
     st.info(f"{formulation.step or 'Working'}…", icon=":material/progress_activity:")
     _watch(fid, formulation.updated_at)
 elif state == "failed":
-    failure_view.render(session.failure if session else None, formulation.error)
+    diagnostics.render_failure(session.failure if session else None, formulation.error)
     if st.button("Retry", type="primary", icon=":material/refresh:"):
         try:
             api.retry(fid)

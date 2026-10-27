@@ -14,7 +14,7 @@ def _other(options: list[str]) -> str | None:
 
 
 def _example_target(question, key: str) -> dict[str, str] | None:
-    """Widget values that put the example answer in place, or None when it cannot be."""
+    """Widget values that put th7629e example answer in place, or None when it cannot be."""
     example = question.example_answer
     if question.answer_type != "single_choice" or not question.options:
         return {key: example}

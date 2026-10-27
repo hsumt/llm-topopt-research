@@ -39,7 +39,7 @@ _KEY = re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}")              # redaction: errs t
 _KEY_START = re.compile(r"(?<![A-Za-z0-9])sk-ant", re.IGNORECASE)   # intake: any key-like start
 _TEXT_FIELDS = ("text", "why", "example_answer")
 _OMITTED = ("output_schema", "output_spec_schema", "prior_rounds")   # rebuilt from the source version and revisions
-_SOURCES = ("lbracket.py", "prompts.py", "models.py")
+_SOURCES = ("lbracket.py", "prompts.py", "models.py", "spec_normalization.py")
 MODEL_STEPS = {"parse": "parse", "critic": "review", "resolve": "resolve"}   # trace step -> ai.py call step
 
 _log = logging.getLogger(__name__)
@@ -374,6 +374,20 @@ def parsed(spec) -> None:
     outputs = {**call.pop("outputs", {}), "spec": recorder.blob(spec.model_dump(mode="json"))}
     recorder.spec_node = recorder.node("parse", "model", "ai.parse_problem",
                                        parents=[recorder.last.get("run.start")], outputs=outputs, **call)
+
+
+@guarded
+def normalized(spec, edits: list[dict]) -> None:
+    """Record every deterministic, source-equivalent specification normalization."""
+    recorder = current()
+    if not recorder.enabled or not edits:
+        return
+    recorder.spec_node = recorder.node(
+        "normalize", "code", "spec_normalization.normalize_spec",
+        parents=[recorder.spec_node],
+        outputs={"spec": recorder.blob(spec.model_dump(mode="json"))},
+        extra={"edits": edits},
+    )
 
 
 @guarded

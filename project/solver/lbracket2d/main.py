@@ -16,6 +16,8 @@ import time
 
 from .config import LBracket2DConfig
 from .levelset import build_level_set
+from .supports import build_supports, build_traction
+
 
 # pyparalesto.pyopt sub-problem solvers by opt_algo code
 OPT_ALGORITHMS = {0: "Newton-Raphson", 1: "MMA via NLopt", 2: "simplex method"}
@@ -26,9 +28,25 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
         raise ValueError("max_iterations must be a positive integer")
     output = Path(output)
     started = time.monotonic()
+    # Native-library initialization order matters in the pinned /opt/ato runtime:
+    # constructing PyParaLeSTO's level-set object AFTER importing dolfinx causes
+    # SIGILL. The level-set-first order was verified independently, including a
+    # density evaluation after the dolfinx import. Never import .pyfea before this.
     # MPI must initialize before dolfinx for mesh partitioning on multiple ranks.
     from mpi4py import MPI
-    from pyparalesto.pyopt import PyOptimizerModule
+    comm = MPI.COMM_WORLD
+    size = comm.Get_size()
+    rank = comm.Get_rank()
+
+    # PyParaLeSTO owns the level-set on rank 0 only. Instantiate it before ANY
+    # DOLFINx import, including transitive imports through .pyfea.
+    if rank == 0:
+        print("Start initialization of the level-set...", end="", flush=True)
+        pylsm = build_level_set(config)
+        move_limit = config.move_limit
+        print("Done", flush=True)
+    comm.Barrier()  # all ranks finish this phase before loading dolfinx
+
     from dolfinx import fem, mesh, cpp, io
     from petsc4py import PETSc
     import ufl
@@ -36,9 +54,7 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
     from time import process_time
     from .pyfea import linear_solver, sensitivity, sensitivity_compliance
     from .utils import initialize_mapping, distribute_densities, gather_sensitivities
-    comm = MPI.COMM_WORLD
-    size = comm.Get_size()
-    rank = comm.Get_rank()
+    from pyparalesto.pyopt import PyOptimizerModule
 
     # FEniCS log level
     cpp.log.set_log_level(cpp.log.LogLevel.ERROR)
@@ -124,24 +140,7 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
     # Definition of subdomains
     ########################################################################################################################
 
-    # helpers for the definition of the subdomains
-    tol = 1e-6
-    x_corner, y_corner = arm, arm  # [m] the re-entrant corner of the L
-    h_patch = patch_elems * ly / nely  # [m] height of the loaded band at the tip
-
-
-    # Domain for Neumann BC for elasticity PDE
-    def MNBC(x):
-        end = (x[0] > (lx - tol))
-        band = (x[1] > (y_corner - h_patch - tol)) & (x[1] < (y_corner + tol))
-        return end & band
-
-    # Domain for Dirichlet BC for elasticity PDE
-    def MDBC(x):
-        return ((x[1] > (ly - tol)) & (x[0] < (x_corner + tol)))
-
-
-
+    # Boundary selection is performed by the shared edge/point operators.
 
     ########################################################################################################################
     # Association of subdomains with materials properties
@@ -163,21 +162,14 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
     # Initialize mechanical problem
     ########################################################################################################################
 
-    # Mechanical Dirichlet BC
-    facets_mdbc = mesh.locate_entities_boundary(domain, domain.topology.dim - 1, MDBC)
-    dofs_mdbc   = fem.locate_dofs_topological(V, domain.topology.dim - 1, facets_mdbc)
-    bc_mdbc     = fem.dirichletbc(PETSc.ScalarType((0.0, 0.0)), dofs_mdbc, V)
-    bcs = [bc_mdbc]
+    # Mechanical Dirichlet BC: resolved support segments from the validated config.
+    bcs, support_audit = build_supports(domain, V, config)
+    if rank == 0:
+        print("Supports: " + json.dumps(support_audit), flush=True)
 
-    # External load
-    facets_mnbc = mesh.locate_entities_boundary(domain, domain.topology.dim - 1, MNBC)
-    mt_traction = mesh.meshtags(domain, domain.topology.dim - 1, facets_mnbc, 1)
-    force = np.asarray(config.force_n, dtype=float)  # [N] total in-plane force (Fx, Fy) on the tip band
-    traction = force / (lz * h_patch)  # [N/m2] traction over the loaded band: thickness times band height
-    T = fem.Constant(domain, PETSc.ScalarType(tuple(traction)))
-
-
-
+    # External load: physical edge interval, converted from total N to Pa.
+    mt_traction, T, load_audit = build_traction(domain, config)
+    force = np.asarray(config.force_n, dtype=float)
 
     ########################################################################################################################
     # Initialize variational problem
@@ -211,17 +203,6 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
     Cs_form = fem.form(Cs)
     Sp_tilde_form = fem.form(Sp_tilde)
 
-
-    ########################################################################################################################
-    # Initialize LSM
-    ########################################################################################################################
-
-    # Level set initialization
-    if rank == 0:
-        print("Start initialization of the level-set...", end="", flush=True)
-        pylsm = build_level_set(config)  # (port: shared with the formulation preview, levelset.py)
-        move_limit = config.move_limit
-        print("Done", flush=True)
 
     ########################################################################################################################
     # Initialize optimizer
@@ -430,6 +411,7 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
             "completed_iterations": n_iter, "requested_iterations": max_iterations,
             "mpi_ranks": size, "mesh_shape": [nelx, nely],
             "l_domain_cells": int(L_volume), "start_design": start,
+            "supports": support_audit,
             "loaded_area_m2": float(loaded_area),
             "resultant_force_n": [float(v) for v in force],
             "applied_load_magnitude_n": float(applied_load),
@@ -461,16 +443,24 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Run the 2-D plane-stress L-bracket level-set backend")
-    parser.add_argument("--config", type=Path, required=True, help="Validated SI JSON configuration")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--config", type=Path, help="Validated SI JSON configuration")
+    from .config import CASE_DESCRIPTIONS
+    source.add_argument("--case", choices=tuple(CASE_DESCRIPTIONS),
+                        help="Run a built-in structural benchmark without an AI call")
     parser.add_argument("--output", type=Path, required=True, help="New output directory")
     parser.add_argument("--max-iterations", type=int, default=1, help="Iteration budget, at least 1")
     args = parser.parse_args(argv)
     if args.max_iterations < 1:
         parser.error("--max-iterations must be at least 1")
-    if args.config.name == ".env" or args.config.suffix == ".env":
+    if args.config is not None and (args.config.name == ".env" or args.config.suffix == ".env"):
         parser.error("Environment files are not solver configurations")
     try:
-        config = LBracket2DConfig.from_dict(json.loads(args.config.read_text()))
+        if args.case is not None:
+            from .config import case_config
+            config = case_config(args.case)
+        else:
+            config = LBracket2DConfig.from_dict(json.loads(args.config.read_text()))
     except (ValueError, OSError) as error:
         parser.error(str(error))
     try:

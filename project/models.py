@@ -34,6 +34,11 @@ class BoundaryCondition(Model):
     kind: str | None = None
     components: list[str] = Field(default_factory=list)
     value: Value | None = None
+    # Optional [x_start, x_end] with explicit length units, measured from x=0
+    # on the top edge of the L-bracket's vertical arm. Absence means whole edge.
+    interval: Value | None = None
+    # Mesh-aligned physical point for roller/pin displacement component.
+    point: Value | None = None
 class Load(Model):
     name: str
     location: str | None = None
@@ -41,6 +46,8 @@ class Load(Model):
     magnitude: Value | None = None
     direction: str | None = None
     load_case: str | None = None
+    # Explicit edge coordinate interval; required for generalized rectangle loads.
+    interval: Value | None = None
 class Objective(Model):
     sense: Literal["minimize", "maximize"] | None = None
     quantity: str | None = None
@@ -56,6 +63,8 @@ class Constraint(Model):
 
 class Optimization(Model):
     stress_requirement: Literal["volume_only", "pnorm_limit"] | None = None
+    # Explicit engineer-specified exponent; the current backend implements p=6 only.
+    p_norm_exponent: StrictInt | None = None
     design_variable: str | None = None
     objectives: list[Objective] = Field(default_factory=list)
     constraints: list[Constraint] = Field(default_factory=list)

@@ -19,13 +19,32 @@ def build_level_set(config: LBracket2DConfig):
     # Initialize the input object
     pyinit = PyInput(nelx, nely, map_flag, config.perturbation, config.move_limit)  # (2D: the move limit is set here; get_limits and update ignore the value passed to them)
 
-    pyinit.add_nondesign_void_rectangle(nelx, nely, cut_elems, cut_elems)  # (2D: the binding shrinks the half-widths by 0.1, so only nodes strictly inside the cut are fixed as void)
-    pyinit.create_level_set_boundary(arm_elems, nely, 1e-10, cut_elems)  # (2D: zero level set along the cut's vertical inner edge, so that edge is boundary)
-    pyinit.create_level_set_boundary(nelx, arm_elems, cut_elems, 1e-10)  # (2D: the same along the cut's horizontal inner edge)
-
-    # Define non-design domains for the boundary where traction is applied
-    pyinit.add_nondesign_domain_rectangle(nelx - 0.5*patch_elems, arm_elems - 0.5*patch_elems,
-                                          0.5*patch_elems, 0.5*patch_elems)
+    if config.domain_kind == "lbracket":
+        pyinit.add_nondesign_void_rectangle(nelx, nely, cut_elems, cut_elems)
+        pyinit.create_level_set_boundary(arm_elems, nely, 1e-10, cut_elems)
+        pyinit.create_level_set_boundary(nelx, arm_elems, cut_elems, 1e-10)
+        # Preserve the original L-bracket optimization behavior exactly.
+        pyinit.add_nondesign_domain_rectangle(nelx - 0.5*patch_elems, arm_elems - 0.5*patch_elems,
+                                              0.5*patch_elems, 0.5*patch_elems)
+    else:
+        # New rectangular cases: protect the actual loaded patch against erosion.
+        a,b = config.resolved_traction_interval
+        h = lx/nelx
+        edge = config.traction_edge
+        if edge in ("right", "left"):
+            cx = nelx - .5 if edge == "right" else .5
+            cy = .5*(a+b)/h
+            hx,hy = .5, .5*(b-a)/h
+        else:
+            cx = .5*(a+b)/h
+            cy = nely - .5 if edge == "top" else .5
+            hx,hy = .5*(b-a)/h,.5
+        pyinit.add_nondesign_domain_rectangle(cx, cy, hx, hy)
+        # Point supports must also remain connected to the design.
+        for x,y,_ in config.point_supports_m or ():
+            cx = max(.5, min(nelx-.5, x/h))
+            cy = max(.5, min(nely-.5, y/h))
+            pyinit.add_nondesign_domain_rectangle(cx, cy, .5, .5)
     # Initial holes: design voids the optimizer can move, merge or close
     for x_hole, y_hole in config.hole_centers_m:
         pyinit.add_initial_void_circle(nelx*x_hole/lx, nely*y_hole/ly, nelx*config.hole_radius_m/lx)  # (2D: a circle with the same center and radius in elements)

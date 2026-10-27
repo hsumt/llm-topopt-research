@@ -5,6 +5,7 @@ WORKDIR /app
 # ParaView is mounted from the host at /opt/paraview (docker-compose.yml). These are the system
 # libraries its official Linux binary needs for headless OSMesa rendering in this Debian image.
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        git \
         libosmesa6 libgomp1 libpciaccess0 libx11-6 libxext6 libxt6 \
     && rm -rf /var/lib/apt/lists/*
 COPY docker/conda-linux-64.lock /tmp/conda-linux-64.lock
@@ -30,7 +31,16 @@ RUN python -m pip install --no-cache-dir --no-build-isolation --no-deps /app/_ex
     && python -c "from mpi4py import MPI; import dolfinx; from pyparalesto.pylsm2d import PyInput, PyLevelSetModule; from pyparalesto.pyopt import PyOptimizerModule; assert dolfinx.__version__ == '0.7.0'"
 
 RUN mkdir -p /home/ato /app/artifacts && chmod 1777 /home/ato /app/artifacts
-ENV HOME=/home/ato XDG_CACHE_HOME=/home/ato/.cache MPLCONFIGDIR=/home/ato/.config/matplotlib
+
+ENV HOME=/home/ato \
+    XDG_CACHE_HOME=/home/ato/.cache \
+    MPLCONFIGDIR=/home/ato/.config/matplotlib
+
+# Initialize Conda for interactive Bash terminals.
+# Do not auto-activate base; the pinned FEniCSx environment is /opt/ato.
+RUN conda init bash \
+    && conda config --set auto_activate_base false
+
 COPY project /app/project
 EXPOSE 8501
 CMD ["python", "-m", "streamlit", "run", "project/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]

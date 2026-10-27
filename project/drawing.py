@@ -82,6 +82,8 @@ def geometry_preview(spec: ProblemSpec) -> Figure | None:
 
     if spec.geometry.template == lbracket.TEMPLATE:
         return _lbracket_preview(spec)
+    if spec.geometry.template == lbracket.RECT_TEMPLATE:
+        return _rectangle_preview(spec)
 
     parameters = spec.geometry.parameters
 
@@ -219,15 +221,50 @@ def _lbracket_preview(spec: ProblemSpec) -> Figure | None:
                 ax.add_patch(circle)
                 labeled = True
 
-    clamped = any(bc.location == lbracket.SUPPORT_REGION
-                  and (bc.kind or "").lower() in {lbracket.SUPPORT_KIND, "fixed"}
-                  and sorted(bc.components) == sorted(lbracket.SUPPORT_COMPONENTS)
-                  and (bc.value is None or bc.value.value == 0)
-                  for bc in spec.boundary_conditions)
-    if clamped:
-        ax.plot([0, arm_x], [ly, ly], linewidth=3, color="#334155", label="Top edge clamped")
-        ax.add_patch(plt.Rectangle((0, ly), arm_x, .025 * ly, facecolor="none",
-                                  edgecolor="#64748b", hatch="////", linewidth=.6))
+    # The support preview must use the same explicitly specified top-edge intervals
+    # as the deterministic formulation check. An unknown or invalid interval is NOT
+    # visualized as a whole-edge clamp.
+    shown_support_labels = set()
+    for bc in spec.boundary_conditions:
+        if (bc.location != lbracket.SUPPORT_REGION
+                or (bc.kind or "").strip().lower().replace("-", "_") not in
+                {lbracket.SUPPORT_KIND, "fixed", "zero_displacement"}
+                or bc.value is not None and bc.value.value != 0):
+            continue
+        components = set(bc.components)
+        if not components or not components.issubset({"x", "y"}):
+            continue
+        if bc.interval is None:
+            start_mm, end_mm = 0.0, arm_x
+        else:
+            factor = _mm_per(bc.interval.unit)
+            raw = bc.interval.value
+            if (factor is None or not isinstance(raw, (list, tuple)) or len(raw) != 2
+                    or any(isinstance(v, bool) for v in raw)):
+                continue
+            try:
+                start_mm, end_mm = (float(v) * factor for v in raw)
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(v) for v in (start_mm, end_mm)):
+                continue
+        if not (0 <= start_mm < end_mm <= arm_x + 1e-8):
+            continue
+
+        if components == {"x", "y"}:
+            label, linestyle, color = "Fixed x and y", "-", "#334155"
+        elif components == {"x"}:
+            label, linestyle, color = "Fixed x only", "--", "#334155"
+        else:
+            label, linestyle, color = "Fixed y only", ":", "#334155"
+        ax.plot([start_mm, end_mm], [ly, ly], linewidth=3.5,
+                linestyle=linestyle, color=color,
+                label=label if label not in shown_support_labels else None)
+        shown_support_labels.add(label)
+        if components == {"x", "y"}:
+            ax.add_patch(plt.Rectangle((start_mm, ly), end_mm - start_mm,
+                                      .025 * ly, facecolor="none",
+                                      edgecolor="#64748b", hatch="////", linewidth=.6))
 
     load_notes = []
     arrow_ends = []
@@ -290,3 +327,63 @@ def _clean(text: str) -> str:
         .replace('"', "'")
         .replace("\n", " ")
     )
+
+
+def _rectangle_preview(spec: ProblemSpec) -> Figure | None:
+    """Plan-view sketch sourced from typed coordinates, not descriptive text."""
+    g=spec.geometry
+    params=g.parameters
+    lx=_length_mm(params,"lx")
+    ly=_length_mm(params,"ly")
+    radius=_length_mm(params,"hole_radius")
+    if lx is None or ly is None: return None
+    fig,ax=plt.subplots(figsize=(7,4.5))
+    ax.add_patch(plt.Rectangle((0,0),lx,ly,facecolor="#dbe9f1",edgecolor="#294c60",linewidth=1.5,
+                               label="rectangular design domain"))
+    seeds=params.get("hole_centers")
+    if radius is not None and seeds is not None and isinstance(seeds.value,(list,tuple)):
+        factor=_mm_per(seeds.unit)
+        if factor is not None:
+            for idx,pair in enumerate(seeds.value):
+                if isinstance(pair,(list,tuple)) and len(pair)==2:
+                    ax.add_patch(Circle((float(pair[0])*factor,float(pair[1])*factor),radius,
+                                        facecolor="white",edgecolor="#42677e",linestyle="--",
+                                        label="initial void seed" if idx==0 else None))
+    def endpoints(edge,a,b):
+        return {"left":((0,a),(0,b)),"right":((lx,a),(lx,b)),
+                "top":((a,ly),(b,ly)),"bottom":((a,0),(b,0))}[edge]
+    for bc in spec.boundary_conditions:
+        if bc.interval is not None and bc.location in {"left","right","top","bottom"}:
+            fact=_mm_per(bc.interval.unit)
+            if fact is None or not isinstance(bc.interval.value,(tuple,list)) or len(bc.interval.value)!=2:continue
+            a,b=[float(x)*fact for x in bc.interval.value]
+            p,q=endpoints(bc.location,a,b)
+            ax.plot([p[0],q[0]],[p[1],q[1]],color="#334155",linewidth=4,
+                    label="fixed " + ",".join(bc.components))
+        elif bc.point is not None:
+            fact=_mm_per(bc.point.unit)
+            if fact is None or not isinstance(bc.point.value,(tuple,list)) or len(bc.point.value)!=2:continue
+            x,y=[float(v)*fact for v in bc.point.value]
+            ax.scatter([x],[y],s=100,marker="s",c="#334155",label="point restrained " + ",".join(bc.components))
+    for load in spec.loads:
+        if load.location not in {"left","right","top","bottom"} or load.interval is None or load.magnitude is None:continue
+        factor=_mm_per(load.interval.unit)
+        if factor is None:continue
+        a,b=(float(v)*factor for v in load.interval.value)
+        p,q=endpoints(load.location,a,b)
+        ax.plot([p[0],q[0]],[p[1],q[1]],color="#c2410c",linewidth=4,label="traction patch")
+        mid=((p[0]+q[0])/2,(p[1]+q[1])/2)
+        fv=load.magnitude.value
+        if isinstance(fv,(list,tuple)) and len(fv)==2:
+            fx,fy=[float(v) for v in fv]
+            length=math.hypot(fx,fy)
+            if length>0:
+                scale=.13*max(lx,ly)/length
+                ax.annotate("",xy=(mid[0]+fx*scale,mid[1]+fy*scale),xytext=mid,
+                            arrowprops={"arrowstyle":"-|>","lw":2,"color":"#c2410c"})
+    ax.set(xlabel="x [mm]",ylabel="y [mm]",title=f"Rectangular design • {lx:g} × {ly:g} mm")
+    ax.set_aspect("equal")
+    ax.set_xlim(-.15*lx,1.17*lx);ax.set_ylim(-.20*ly,1.24*ly)
+    ax.legend(loc="upper right",fontsize=7,frameon=False)
+    fig.tight_layout()
+    return fig

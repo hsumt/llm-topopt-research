@@ -4,10 +4,10 @@ import streamlit as st
 from project.ui.components.spec_view import md
 from project.ui.components.usage_view import STEPS
 REQUEST_STATES = {
-    "not_sent": "No request reached Anthropic.",
-    "attempted": "A request to Anthropic was attempted, but no response came back.",
-    "response_received": "Anthropic received the request and responded.",
-    "unknown": "It is not known whether a request reached Anthropic.",
+    "not_sent": "No request reached the selected model provider.",
+    "attempted": "A request to the selected model provider was attempted, but no response came back.",
+    "response_received": "the selected model provider received the request and responded.",
+    "unknown": "It is not known whether a request reached the selected model provider.",
 }
 KEY_CODES = ("missing_api_key", "authentication_failed")
 

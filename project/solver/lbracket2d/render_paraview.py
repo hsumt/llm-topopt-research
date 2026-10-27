@@ -1,4 +1,4 @@
-"""Render a 2D L-bracket run with ParaView, in element form. Run with pvbatch, not the app's Python.
+"""Render a 2D structural level-set run with ParaView, in element form. Run with pvbatch, not the app's Python.
 
     pvbatch --opengl-window-backend OSMesa render_paraview.py <solver_dir> <out_dir> [iter,iter,...]
 

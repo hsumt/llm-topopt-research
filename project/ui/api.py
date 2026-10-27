@@ -25,9 +25,11 @@ from project.execution import ARTIFACTS, MAX_ITERATIONS, MAX_RANKS, run_plan
 from project.lbracket import (DOMAIN, LOAD_REGION, REFERENCE_REGION, SUPPORT_COMPONENTS, SUPPORT_REGION, assess_spec,
                               combine_review, reference_spec)
 from project.models import Review, Session
+from project.spec_normalization import normalize_spec, source_alignment_issues
 from project.solver.lbracket2d.config import LBracket2DConfig, reference_config
+from project.solver.lbracket2d.config import case_config, case_spec, CASE_DESCRIPTIONS
 from project.workflow import (UNPARSED_NAME, answer_questions, parse_succeeded, ready_to_try, retry_failure,
-                              start_session)
+                              start_session, refresh_review)
 
 FORMULATIONS = ARTIFACTS / "formulations"
 APPROVALS = ARTIFACTS / "approvals"
@@ -72,6 +74,14 @@ _BENCHMARKS = {
         "context": "Explicit selection of the five-hole reference; calibrated p6 limit, not yield.",
     },
 }
+
+for _case_id, _description in CASE_DESCRIPTIONS.items():
+    if _case_id != "simplified_2D_holes":
+        _BENCHMARKS[_case_id] = {
+            "title": _case_id.replace("_", " ").title(), "description": _description,
+            "request": f"Use the complete, reviewed { _case_id } reference configuration.",
+            "context": "Explicit documented benchmark selection; initial holes are level-set seeds.",
+        }
 
 
 @dataclass(frozen=True)
@@ -358,7 +368,7 @@ def start_benchmark(benchmark_id: str) -> str:
     if item is None:
         raise ValueError("Unknown benchmark.")
     fid = uuid.uuid4().hex
-    spec = reference_spec()
+    spec = case_spec(benchmark_id)
     storage.write_json(_dir(fid) / "meta.json", {"fid": fid, "origin": "benchmark", "benchmark_id": benchmark_id,
                                      "brief": item["request"], "context": item["context"], "created_at": storage.utc_now()})
     with trace.recording(trace.recorder_for(_dir(fid), fid)):
@@ -403,6 +413,36 @@ def add_information(fid: str, text: str) -> None:
     session = _open_session(fid)
     _spawn(fid, "Applying the added information",
            lambda: _answered(session, {ADDED_INFORMATION_KEY: text}), len(session.revisions))
+
+
+def _recheck_session(session: Session) -> Session:
+    """Refresh deterministic checks on an existing formulation without a model call.
+
+    Keep previously recorded model issues/questions instead of declaring a fresh
+    engineering review passed. Code issues are recomputed using current rules.
+    """
+    spec, changes = normalize_spec(session.spec, original_request=session.original_request)
+    if changes:
+        trace.normalized(spec, changes)
+    model_review = Review(
+        issues=[item for item in session.review.issues if not item.key.startswith("solver_")],
+        questions=[item for item in session.review.questions if not item.key.startswith("solver_")],
+    )
+    return session.model_copy(update={"spec": spec, "review": combine_review(spec, model_review)})
+
+
+def recheck(fid: str) -> None:
+    """Revalidate a saved unapproved formulation, without charging an LLM call."""
+    session = _open_session(fid)
+    _spawn(fid, "Rechecking formulation locally", lambda: _recheck_session(session),
+           len(session.revisions))
+
+
+def refresh_reviewer(fid: str) -> None:
+    """Request a fresh model assessment of an existing unapproved specification."""
+    session = _open_session(fid)
+    _spawn(fid, "Refreshing engineering review (AI call)",
+           lambda: refresh_review(session), len(session.revisions))
 
 
 def walkthrough_answers(fid: str) -> dict[str, str]:
@@ -466,38 +506,40 @@ def list_formulations() -> list[Formulation]:
 
 
 def _block_config(config) -> list[dict]:
-    """Express the 2D L-bracket solver config as a block list for display and the approval record."""
+    """Physical blocks derived from the exact approved solver input, all geometries."""
     nx, ny = config.mesh_shape
     blocks = [
-        {"kind": "geometry", "name": "lshape",
-         "params": {"lx_m": config.lx_m, "ly_m": config.ly_m, "thickness_m": config.thickness_m,
-                    "cut_length_m": config.cut_length_m}},
-        {"kind": "initial_design", "name": "holes",
-         "params": {"radius_m": config.hole_radius_m, "centers_m": [list(c) for c in config.hole_centers_m]}},
-        {"kind": "regions", "name": "named_edge",
-         "params": {"name": SUPPORT_REGION, "edge": "top edge of the vertical arm"}},
-        {"kind": "regions", "name": "named_edge",
-         "params": {"name": LOAD_REGION, "edge": "upper band of the horizontal-arm tip edge",
-                    "height_m": config.load_patch_m}},
-        {"kind": "materials", "name": "linear_isotropic",
-         "params": {"region": DOMAIN, "youngs_modulus_pa": config.youngs_modulus_pa,
-                    "poisson_ratio": config.poisson_ratio}},
-        {"kind": "supports", "name": "clamp",
-         "params": {"region": SUPPORT_REGION, "components": list(SUPPORT_COMPONENTS)}},
-        {"kind": "initial_design", "name": "passive_solid",
-         "params": {"region": "tip pad", "side_m": config.load_patch_m,
-                    "note": "square under the load band that the solver keeps solid"}},
-        {"kind": "loads", "name": "traction",
-         "params": {"region": LOAD_REGION, "total_force_n": list(config.force_n), "distribution": "uniform"}},
-        {"kind": "objectives", "name": "compliance", "params": {"sense": "minimize"}},
-        {"kind": "constraints", "name": "volume",
-         "params": {"reference": REFERENCE_REGION, "max_fraction": config.volume_fraction}},
+        {"kind":"geometry", "name":config.domain_kind,
+         "params":{"lx_m":config.lx_m,"ly_m":config.ly_m,"thickness_m":config.thickness_m,
+                   "cut_length_m":config.cut_length_m}},
+        {"kind":"initial_design", "name":"level_set_void_seeds",
+         "params":{"radius_m":config.hole_radius_m,
+                   "centers_m":[list(c) for c in config.hole_centers_m]}},
+        {"kind":"materials", "name":"linear_isotropic",
+         "params":{"youngs_modulus_pa":config.youngs_modulus_pa,
+                   "poisson_ratio":config.poisson_ratio}},
+    ]
+    blocks += [{"kind":"supports", "name":"edge_zero_displacement",
+                "params":{"edge":edge,"start_m":start,"end_m":end,
+                          "components":list(comps)}}
+               for edge,start,end,comps in config.resolved_edge_supports]
+    blocks += [{"kind":"supports", "name":"point_zero_displacement",
+                "params":{"x_m":x,"y_m":y,"components":list(comps)}}
+               for x,y,comps in config.point_supports_m or ()]
+    blocks += [
+        {"kind":"loads", "name":"uniform_total_force_on_edge_interval",
+         "params":{"edge":config.traction_edge,"interval_m":list(config.resolved_traction_interval),
+                   "total_force_n":list(config.force_n)}},
+        {"kind":"objectives", "name":"compliance", "params":{"sense":"minimize"}},
+        {"kind":"constraints", "name":"volume",
+         "params":{"reference":"L domain" if config.domain_kind=="lbracket" else "rectangle",
+                   "max_fraction":config.volume_fraction}},
     ]
     if config.stress_limit_pa is not None:
-        blocks.append({"kind": "constraints", "name": "stress_pnorm",
-                       "params": {"region": REFERENCE_REGION, "p": config.p_norm, "limit_pa": config.stress_limit_pa}})
-    blocks.append({"kind": "discretization", "name": "structured_quad",
-                   "params": {"cells": [nx, ny], "element": "CG1", "model": "plane stress"}})
+        blocks.append({"kind":"constraints", "name":"stress_pnorm",
+                       "params":{"p":config.p_norm,"limit_pa":config.stress_limit_pa}})
+    blocks.append({"kind":"discretization", "name":"structured_quad",
+                   "params":{"cells":[nx,ny],"element":"CG1","model":"plane stress"}})
     return blocks
 
 
@@ -511,6 +553,10 @@ def precheck(session: Session | None) -> Precheck:
             blockers.setdefault(issue.kind, []).append(
                 Blocker(issue.key, issue.description, issue.kind, origin, issue.field))
     assessment = assess_spec(session.spec) if parse_succeeded(session) else None
+    # Independent original-brief fidelity check; retained even if the reviewer
+    # has no issue for a missing BC interval.
+    for issue in source_alignment_issues(session.spec, session.original_request) if parse_succeeded(session) else []:
+        blockers[issue.kind].append(Blocker(issue.key, issue.description, issue.kind, 'code', issue.field))
     ready = ready_to_try(session) and assessment is not None and assessment.ready
     if not ready:
         return Precheck(False, blockers, list(session.review.questions), None)

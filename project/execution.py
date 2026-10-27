@@ -79,7 +79,7 @@ def run_plan(session: Session, max_iterations: int, ranks: int) -> dict:
         raise ValueError("Resolve blocking specification issues before running.")
     assessment = assess_spec(session.spec)
     if not assessment.ready or assessment.config is None:
-        raise ValueError("The specification is not supported by the 2D L-bracket solver.")
+        raise ValueError("The specification is not supported by the connected 2D structural solver.")
     if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or not 1 <= max_iterations <= MAX_ITERATIONS:
         raise ValueError(f"Iteration budget must be an integer between 1 and {MAX_ITERATIONS}.")
     if isinstance(ranks, bool) or not isinstance(ranks, int) or not 1 <= ranks <= MAX_RANKS:
@@ -98,7 +98,8 @@ def launch_run(session: Session, *, max_iterations: int, ranks: int, approver: s
     plan = run_plan(session, max_iterations, ranks)
     if ranks > 1 and shutil.which("mpiexec") is None:
         raise RuntimeError("MPI is unavailable. Start the supplied Docker image.")
-    run_dir = ARTIFACTS / "runs" / "lbracket2d" / (
+    family = "lbracket2d" if plan["config"].get("domain_kind", "lbracket") == "lbracket" else "structural2d"
+    run_dir = ARTIFACTS / "runs" / family / (
         datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + uuid.uuid4().hex[:10]
     )
     run_dir.mkdir(parents=True)
