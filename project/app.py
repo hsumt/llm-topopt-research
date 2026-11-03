@@ -9,6 +9,11 @@ st.navigation([
     routes.HOME,
     routes.NEW_PROBLEM,
     routes.BENCHMARKS,
+    st.Page(
+        "ui/pages/experiment_lab.py",
+        title="Experiment lab",
+        icon=":material/science:",
+    ),
     routes.BATCH,
     routes.JOBS,
     st.Page(routes.FLOW, title="Process flow", icon=":material/account_tree:"),
