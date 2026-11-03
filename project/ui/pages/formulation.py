@@ -3,8 +3,7 @@ import matplotlib.pyplot as plt
 import streamlit as st
 
 from project.ui import api, routes
-from project.ui.components import (diagnostics, job_status, plan_view, result_view,
-                                   questions_form, spec_view)
+from project.ui.components import (diagnostics, spec_view, result_view)
 from project.ui.components.spec_view import md
 
 NEXT = {
@@ -62,7 +61,7 @@ def _precheck(formulation, check) -> None:
     st.subheader("Pre-solve check")
     if check.ready:
         st.success("Every required input is stated and the connected solver can run this specification.")
-        plan_view.block_table(check.block_config)
+        spec_view.block_table(check.block_config)
         if state == "ready" and st.button("Review and approve", type="primary", icon=":material/task_alt:"):
             st.switch_page(routes.APPROVAL, query_params={"fids": fid})
         return
@@ -104,7 +103,7 @@ def _precheck(formulation, check) -> None:
         return
     st.subheader("Questions")
     _walkthrough(fid, check.questions, len(session.revisions))
-    answers = questions_form.render(fid, check.questions, len(session.revisions))
+    answers = diagnostics.render_questions(fid, check.questions, len(session.revisions))
     if answers is not None:
         try:
             api.answer(fid, answers)
@@ -123,7 +122,7 @@ def _walkthrough(fid: str, questions, round_index: int) -> None:
 
     def fill() -> None:
         for key, value in matching.items():
-            st.session_state[questions_form.answer_key(fid, round_index, key)] = value
+            st.session_state[diagnostics.answer_key(fid, round_index, key)] = value
 
     with st.expander("Walkthrough: prepared answers", expanded=True, icon=":material/school:"):
         st.caption("This brief is a walkthrough example with answers prepared in advance. "
@@ -146,7 +145,7 @@ def _run(fid: str, record) -> None:
     if actions["can_run"]:
         entry = next((e for e in record.entries if e.fid == fid), None) if record else None
         budget = entry.budget if entry else {}
-        st.write(f"The approved plan has not run yet: {plan_view.budget_text(budget)}.")
+        st.write(f"The approved plan has not run yet: {spec_view.budget_text(budget)}.")
         with st.container(horizontal=True, vertical_alignment="center"):
             if st.button("Run approved plan", type="primary", icon=":material/play_arrow:"):
                 try:
@@ -184,54 +183,84 @@ def _run_live(fid: str) -> None:
                + "Refreshing every 3 s while the run is active.")
 
 
+def _history_csv(rows: list[dict]) -> str:
+    """Export exactly the recorded evaluation history; no convergence claim."""
+    import csv
+    from io import StringIO
+
+    output = StringIO()
+    columns = ("iteration", "volume_fraction", "compliance", "stress_pnorm_pa")
+    writer = csv.DictWriter(output, fieldnames=columns, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(rows)
+    return output.getvalue()
+
+
 def _run_result(fid: str, info: dict) -> None:
     rows = info["history"]
     budget = info.get("budget")
     with st.container(horizontal=True, vertical_alignment="center"):
-        job_status.run_badge(info["state"])
-        st.write(f"**{info['state'].capitalize()}** · {len(rows)}{f' of {budget}' if budget else ''} iterations "
-                 f"recorded · run {info['run']}")
+        diagnostics.run_badge(info["state"])
+        st.caption(f"{len(rows)}{f' / {budget}' if budget else ''} evaluations · run {info['run']}")
     if info.get("reason"):
         st.warning(info["reason"])
-    if info.get("log_tail"):
-        with st.expander("Solver log (last lines)", expanded=not info.get("reason")):
+    if info.get("log_tail") and info["state"] in ("failed", "interrupted"):
+        with st.expander("Failure details", expanded=True):
             st.code(info["log_tail"], language=None)
+
     if rows:
         last = rows[-1]
-        cols = st.columns(3)
-        cols[0].metric("Volume fraction", f"{last['volume_fraction']:.3f}",
-                       help=f"Limit {info['config'].get('volume_fraction')}")
-        cols[1].metric("Compliance", f"{last['compliance']:.4g}")
-        limit = info["config"].get("stress_limit_pa")
-        cols[2].metric("Stress p-norm", f"{last['stress_pnorm_pa'] / 1e6:.1f} MPa",
-                       help=f"Limit {limit / 1e6:.0f} MPa" if limit else None)
+        volume_limit = info.get("config", {}).get("volume_fraction")
+        metrics = st.columns(3)
+        metrics[0].metric("Material fraction", f"{last['volume_fraction']:.4f}",
+                          help=f"Constraint: ≤ {volume_limit}" if volume_limit is not None else None)
+        metrics[1].metric("Compliance", f"{last['compliance']:.5g}")
+        stress_limit = info.get("config", {}).get("stress_limit_pa")
+        metrics[2].metric("Stress p-norm", f"{last['stress_pnorm_pa'] / 1e6:.2f} MPa",
+                          help=f"Constraint: ≤ {stress_limit / 1e6:g} MPa" if stress_limit else "Diagnostic only; no active stress limit")
+
     frames = info.get("frames") or []
     if frames:
-        options = [f["iteration"] for f in frames]
-        picked = st.select_slider("Design at iteration", options, value=options[-1], key=f"frame_{fid}",
-                                  help="Element densities from ParaLeSTO, saved every 10 iterations and at the end.")
+        options = [frame["iteration"] for frame in frames]
+        picked = st.select_slider("Design iteration", options, value=options[-1], key=f"frame_{fid}",
+                                  help="Saved densities from the evaluated design, not necessarily the post-update geometry.")
         frame = frames[options.index(picked)]
-        result_view.render(frame["density"], cut_cells=info["cut_cells"], key=f"{fid}_{picked}",
-                           title=f"Iteration {picked} · {frame['boundary_points']} boundary points · ParaLeSTO elements")
-        pv_frames = info["paraview"]["frames"]
+        title = f"Iteration {picked} · {frame['boundary_points']} boundary points"
+        # A 2D view is the faithful default for a 2D plane-stress problem and avoids
+        # spawning a 1,000+-cube browser component on every page load.
+        result_view.render_density(frame["density"], cut_cells=info["cut_cells"], title=title)
+        with st.expander("Interactive 3D element view (optional)"):
+            if st.checkbox("Load 3D viewer", key=f"show_3d_{fid}", value=False,
+                           help="Extrudes each 2D cell to unit display thickness; does not represent a 3D FE model."):
+                result_view.render(frame["density"], cut_cells=info["cut_cells"],
+                                   key=f"{fid}_{picked}", title=title)
+        paraview = info.get("paraview") or {}
+        pv_frames = paraview.get("frames") or []
         if pv_frames:
-            pv_options = [f["iteration"] for f in pv_frames]
-            nearest = min(pv_options, key=lambda i: abs(i - picked))
-            st.image(pv_frames[pv_options.index(nearest)]["path"],
-                     caption=f"ParaView render, iteration {nearest}: element cubes from the run's cell-data density "
-                             "(no smoothing).")
-        elif (info["paraview"]["status"] or {}).get("state") in ("unavailable", "failed"):
-            st.caption(f"No ParaView render: {info['paraview']['status'].get('reason')}")
-        level_set = (info.get("summary") or {}).get("level_set")
-        if level_set:
-            st.caption(f"Level set: {level_set['level_set_module']} · optimizer: {level_set['optimizer']} · "
-                       f"{level_set['level_set_updates']} level-set updates applied.")
+            pv_options = [frame["iteration"] for frame in pv_frames]
+            nearest = min(pv_options, key=lambda iteration: abs(iteration - picked))
+            with st.expander("ParaView render"):
+                st.image(pv_frames[pv_options.index(nearest)]["path"],
+                         caption=f"Element densities from iteration {nearest}; no smoothing.")
+        # No warning for a missing OPTIONAL renderer when the 2D plot works.
+
     if rows:
-        st.line_chart({"volume fraction": [r["volume_fraction"] for r in rows]}, height=160)
-        st.line_chart({"compliance": [r["compliance"] for r in rows]}, height=160)
-        st.line_chart({"stress p-norm (MPa)": [r["stress_pnorm_pa"] / 1e6 for r in rows]}, height=160)
+        with st.expander("Convergence history and numerical evidence"):
+            metric = st.radio("Metric", ("Volume fraction", "Compliance", "Stress p-norm (MPa)"),
+                              horizontal=True, key=f"metric_{fid}")
+            measure = {"Volume fraction": "volume_fraction", "Compliance": "compliance",
+                       "Stress p-norm (MPa)": "stress_pnorm_pa"}[metric]
+            scale = 1e-6 if measure == "stress_pnorm_pa" else 1.0
+            st.line_chart({metric: [row[measure] * scale for row in rows]}, height=220)
+            st.download_button("Download recorded history (CSV)", data=_history_csv(rows),
+                               file_name=f"{info['run']}_history.csv", mime="text/csv",
+                               key=f"download_history_{fid}")
+            st.caption("These values describe evaluated designs. An exhausted iteration budget does not prove convergence.")
+    if info.get("log_tail") and info["state"] not in ("failed", "interrupted"):
+        with st.expander("Solver log"):
+            st.code(info["log_tail"], language=None)
     if info["state"] == "completed":
-        st.caption("Reaching the iteration budget does not establish convergence.")
+        st.caption("Execution completed. Numerical verification and optimization convergence are separate checks.")
 
 
 def _add_information(fid: str, expanded: bool) -> None:
@@ -312,7 +341,7 @@ fid = st.query_params.get("fid")
 formulation = api.get(fid) if fid else None
 if formulation is None:
     st.title("Formulation")
-    st.write("This page shows one formulation. Open one from Jobs.")
+    st.write("Open a formulation from Jobs or start a benchmark.")
     if fid:
         st.warning("No formulation with this id was found.")
     st.page_link(routes.JOBS, label="Go to Jobs", icon=":material/list_alt:")
@@ -321,56 +350,79 @@ if formulation is None:
 state, session = formulation.state, formulation.session
 check = api.precheck(session) if session is not None and state not in ("working", "failed", "approved") else None
 st.title(md(formulation.title))
-st.write(NO_QUESTIONS if state == "needs_input" and check and not check.questions else NEXT[state])
 with st.container(horizontal=True, vertical_alignment="center"):
-    job_status.badge(state)
-    st.caption(f"{job_status.origin(formulation.origin)[0]} · created {job_status.when(formulation.created_at)}"
-               f" · updated {job_status.when(formulation.updated_at)} · id {fid}")
+    diagnostics.status_badge(state)
+    st.caption(f"{diagnostics.status_origin(formulation.origin)[0]} · updated {diagnostics.status_when(formulation.updated_at)}")
+
+# Navigation is lazy: only the selected view builds widgets. This prevents full
+# specification, 3D geometry and provenance from crowding or slowing down Run.
+view = st.radio("Formulation view", ("Overview", "Full specification", "Evidence"),
+                horizontal=True, label_visibility="collapsed", key=f"form_view_{fid}")
 
 if state == "working":
-    st.info(f"{formulation.step or 'Working'}…", icon=":material/progress_activity:")
     _watch(fid, formulation.updated_at)
-elif state == "failed":
-    diagnostics.render_failure(session.failure if session else None, formulation.error)
-    if st.button("Retry", type="primary", icon=":material/refresh:"):
-        try:
-            api.retry(fid)
-        except (ValueError, RuntimeError) as error:
-            st.error(str(error))
-        else:
-            st.rerun()
-elif state == "approved":
-    record = api.get_approval(formulation.approval_id) if formulation.approval_id else None
-    st.success(f"Approved by {md(record.approver)} on {job_status.when(record.approved_at)}." if record else "Approved.",
-               icon=":material/verified:")
-    if record:
-        st.page_link(routes.APPROVAL, label="Open the approval record", icon=":material/receipt_long:",
-                     query_params={"aid": record.approval_id})
-    _run(fid, record)
 
-if session is not None and session.parse_completed:
+if view == "Overview":
     if state == "working":
-        st.caption("Showing the last saved specification. "
-                   "The pre-solve check returns when the current step finishes.")
-    left, right = st.columns([3, 2], gap="large")
-    with left:
-        st.subheader("Specification")
-        spec_view.render(session.spec)
-    with right:
-        _geometry(fid, session)
-    if state == "failed":
-        st.caption("The pre-solve check runs again after a successful retry.")
-    elif check is not None:
-        _precheck(formulation, check)
-        if state in EDITABLE:
-            # Open by default when it is the only way forward.
-            _add_information(fid, state == "unsupported" or (state == "needs_input" and not check.questions))
-elif state != "working":
-    st.caption("There is no specification yet: the brief has not been read successfully.")
+        st.info(f"{formulation.step or 'Working'}…", icon=":material/progress_activity:")
+    elif state == "failed":
+        diagnostics.render_failure(session.failure if session else None, formulation.error)
+        if st.button("Retry", type="primary", icon=":material/refresh:"):
+            try:
+                api.retry(fid)
+            except (ValueError, RuntimeError) as error:
+                st.error(str(error))
+            else:
+                st.rerun()
+    elif state == "approved":
+        record = api.get_approval(formulation.approval_id) if formulation.approval_id else None
+        if record:
+            st.caption(f"Approved by {md(record.approver)} · {diagnostics.status_when(record.approved_at)}")
+            st.page_link(routes.APPROVAL, label="Approved plan and parameters",
+                         icon=":material/receipt_long:", query_params={"aid": record.approval_id})
+        _run(fid, record)
+    elif state == "abandoned":
+        st.info(NEXT[state])
 
+    if session is not None and session.parse_completed:
+        st.divider()
+        st.subheader("Problem at a glance")
+        spec_view.render_summary(session.spec)
+        if state == "working":
+            st.caption("Showing the last saved specification; checks resume when the current step finishes.")
+        elif state == "failed":
+            st.caption("The pre-solve check will run again after a successful retry.")
+        elif check is not None:
+            _precheck(formulation, check)
+            if state in EDITABLE:
+                _add_information(fid, state == "unsupported" or
+                                 (state == "needs_input" and not check.questions))
+        st.caption("For all parameters, supports, and geometry, open **Full specification** above.")
+    elif state != "working":
+        st.caption("The brief has not been parsed into a saved specification yet.")
+    if state not in ("working", "approved", "abandoned"):
+        _abandon(fid)
 
-_history(formulation)
-if session is not None:
-    _usage(session)
-if state not in ("working", "approved", "abandoned"):
-    _abandon(fid)
+elif view == "Full specification":
+    if session is not None and session.parse_completed:
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            st.subheader("Engineering specification")
+            spec_view.render(session.spec)
+        with right:
+            _geometry(fid, session)
+    else:
+        st.info("No parsed specification is available for this formulation yet.")
+
+else:  # Evidence and provenance
+    st.caption(f"Formulation id: `{fid}` · Created {diagnostics.status_when(formulation.created_at)}")
+    st.page_link(routes.FLOW, label="Process flow and decision trace",
+                 icon=":material/account_tree:", query_params={"fid": fid})
+    _history(formulation)
+    if session is not None:
+        _usage(session)
+    if state == "approved":
+        info = api.run_info(fid)
+        if info:
+            with st.expander("Run receipt"):
+                st.json({key: info.get(key) for key in ("run", "state", "budget", "config")})

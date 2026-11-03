@@ -127,3 +127,52 @@ def render(density: list[list[float]], *, title: str, cut_cells: int, key: str) 
     """density: element area fractions, rows bottom to top (y), columns left to right (x)."""
     _component(data={"density": density, "title": title, "cut_cells": cut_cells, "key": key},
                key=f"result_{key}", height=540)
+
+
+def density_figure(density: list[list[float]], *, cut_cells: int = 0, title: str = "Design"):
+    """Plot 2D element area fractions without the UI-only 3D extrusion.
+
+    The input rows are y-ascending (bottom to top), matching the solver output.
+    Display colours are descriptive only; the original densities are unchanged.
+    """
+    import numpy as np
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Polygon
+
+    values = np.asarray(density, dtype=float)
+    if values.ndim != 2 or not values.size or not np.isfinite(values).all():
+        raise ValueError("Density plot requires a finite, nonempty 2D array")
+    ny, nx = values.shape
+    cut = int(cut_cells)
+    if cut < 0 or cut >= min(nx, ny):
+        raise ValueError("Invalid L-shaped corner cut")
+    # Exclude the physically removed corner from the colour map; don't plot it as grey material.
+    masked = np.ma.array(values, copy=True)
+    if cut:
+        masked[-cut:, -cut:] = np.ma.masked
+    fig, ax = plt.subplots(figsize=(9, 3.5), constrained_layout=True)
+    palette = plt.get_cmap("Blues").copy()
+    palette.set_bad("white")
+    image = ax.imshow(masked, origin="lower", extent=(0, nx, 0, ny), interpolation="nearest",
+                      cmap=palette, vmin=0.0, vmax=1.0)
+    outline = ([(0, 0), (nx, 0), (nx, ny - cut), (nx - cut, ny - cut),
+                (nx - cut, ny), (0, ny)] if cut else
+               [(0, 0), (nx, 0), (nx, ny), (0, ny)])
+    ax.add_patch(Polygon(outline, closed=True, fill=False, edgecolor="#475569", linewidth=1.25))
+    ax.set_title(title, loc="left", fontsize=11)
+    ax.set_xlabel("Elements in x")
+    ax.set_ylabel("Elements in y")
+    ax.set_aspect("equal")
+    fig.colorbar(image, ax=ax, label="Element area fraction", shrink=0.75, pad=0.025)
+    return fig
+
+
+def render_density(density: list[list[float]], *, cut_cells: int, title: str) -> None:
+    """Lightweight default result view; keep render() for the original 3D view."""
+    import matplotlib.pyplot as plt
+
+    fig = density_figure(density, cut_cells=cut_cells, title=title)
+    try:
+        st.pyplot(fig, width="stretch")
+    finally:
+        plt.close(fig)

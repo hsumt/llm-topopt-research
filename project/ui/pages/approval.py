@@ -4,7 +4,7 @@ import hashlib
 import streamlit as st
 
 from project.ui import api, routes
-from project.ui.components import job_status, plan_view
+from project.ui.components import diagnostics, spec_view
 from project.ui.components.spec_view import md
 
 
@@ -40,7 +40,7 @@ def _run_line(approval, entry) -> None:
             else:
                 st.switch_page(routes.FORMULATION, query_params={"fid": fid})
     elif actions["run_state"] and not actions["pending"]:
-        job_status.run_badge(actions["run_state"])
+        diagnostics.run_badge(actions["run_state"])
         st.caption(f"Run {actions['run_state']}. Open the formulation for its results.")
 
 
@@ -55,7 +55,7 @@ def _recorded(aid: str) -> None:
     count = len(approval.entries)
     st.title("Approved plan" if count == 1 else f"Approved batch of {count} plans")
     st.write("This is the record of what was approved; it does not change.")
-    st.caption(f"Approved by {md(approval.approver)} on {job_status.when(approval.approved_at)} · "
+    st.caption(f"Approved by {md(approval.approver)} on {diagnostics.status_when(approval.approved_at)} · "
                f"{'single plan' if approval.kind == 'single' else 'batch'} · id {approval.approval_id}")
     st.caption("Each approved plan starts at most one solver run.")
     for entry in approval.entries:
@@ -63,7 +63,7 @@ def _recorded(aid: str) -> None:
             st.subheader(md(entry.title))
             _run_line(approval, entry)
             _open(entry.fid)
-            plan_view.render(entry)
+            spec_view.render_plan(entry)
 
 
 def _review(fids: list[str]) -> None:
@@ -78,7 +78,7 @@ def _review(fids: list[str]) -> None:
                 continue
             st.subheader(md(formulation.title))
             with st.container(horizontal=True, vertical_alignment="center"):
-                job_status.badge(formulation.state)
+                diagnostics.status_badge(formulation.state)
                 st.caption(f"id {fid}")
             if formulation.state == "approved":
                 actions = api.run_actions(fid)
@@ -92,7 +92,7 @@ def _review(fids: list[str]) -> None:
                     st.page_link(routes.APPROVAL, label="Open the current approval record",
                                  icon=":material/receipt_long:", query_params={"aid": formulation.approval_id})
             elif formulation.state != "ready":
-                st.warning(f"Not ready for approval ({job_status.label(formulation.state).lower()}). It is left out.")
+                st.warning(f"Not ready for approval ({diagnostics.status_label(formulation.state).lower()}). It is left out.")
                 _open(fid)
                 continue
             budget = st.columns([1, 1, 2])
@@ -110,7 +110,7 @@ def _review(fids: list[str]) -> None:
                 st.warning(f"{error} It is left out.")
                 _open(fid)
                 continue
-            plan_view.render(entry)
+            spec_view.render_plan(entry)
             items.append((fid, iterations, ranks, entry.plan_hash))
             hashes.append(entry.plan_hash)
 

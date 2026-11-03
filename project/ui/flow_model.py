@@ -150,10 +150,10 @@ ABOUT = {
     ]),
     "Approval": ("The engineer approves the exact plan.", "project.ui.api:approve", [
         ("The plan hash covers the specification, block config, solver inputs and budget.", "project.ui.api:plan_entry"),
-        ("Changing anything afterwards needs a new approval.", "project/ui/api.py#changed after it was shown"),
+        ("Changing anything afterwards needs a new approval.", "project/ui/run_api.py#changed after it was shown"),
     ]),
-    "Approval record": ("The stored record of what was approved.", "project/ui/api.py#\"approver\": approver, \"approved_at\": storage.utc_now()", [
-        ("Specification, block config, solver inputs, budget and plan hash.", "project/ui/api.py#\"plan\": {\"spec\": e.spec"),
+    "Approval record": ("The stored record of what was approved.", "project/ui/run_api.py#\"approver\": approver, \"approved_at\": storage.utc_now()", [
+        ("Specification, block config, solver inputs, budget and plan hash.", "project/ui/run_api.py#\"plan\": {\"spec\": e.spec"),
     ]),
     "Run": ("The solver runs the approved plan.", "project.execution:_worker", [
         ("2D plane-stress level-set optimization (DOLFINx + ParaLeSTO), ported from mfrto.", "project.solver.lbracket2d.main:run"),

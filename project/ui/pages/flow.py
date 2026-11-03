@@ -2,7 +2,7 @@
 import streamlit as st
 
 from project.ui import api, flow_model, routes
-from project.ui.components import flow_canvas, job_status
+from project.ui.components import flow_canvas, diagnostics
 
 st.title("Process flow")
 st.write("Every step of a formulation, from the brief through approval to its run and results. "
@@ -13,7 +13,7 @@ fid = st.query_params.get("fid")
 with st.container(horizontal=True, vertical_alignment="bottom"):
     options = {f.fid: f for f in formulations}
     choice = st.selectbox("Formulation", list(options), index=list(options).index(fid) if fid in options else None,
-                          format_func=lambda k: f"{options[k].title} · {job_status.label(options[k].state)}"
+                          format_func=lambda k: f"{options[k].title} · {diagnostics.status_label(options[k].state)}"
                                                  f"{' · simulated' if options[k].origin == 'simulation' else ''}",
                           placeholder="Choose a formulation", width=560)
     # Only where the local presentation demo (project/ui/demo.py) is present.
