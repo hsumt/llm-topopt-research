@@ -33,6 +33,11 @@ class LBracket2DConfig:
     point_supports_m: tuple[tuple[float, float, tuple[str, ...]], ...] | None = None
     traction_edge: str = "right"  # left | right | top | bottom
     traction_interval_m: tuple[float, float] | None = None
+    # Each patch: (edge, start_m, end_m, (Fx_N, Fy_N)).
+    # None preserves the legacy one-load configuration.
+    traction_patches_m: (
+        tuple[tuple[str, float, float, tuple[float, float]], ...] | None
+    ) = None
 
 
     def __post_init__(self):
@@ -124,6 +129,19 @@ class LBracket2DConfig:
             if not math.isclose(ratio, round(ratio), abs_tol=1e-8):
                 raise ValueError(f"{name} must fall on whole elements")
         self._check_general_boundaries()
+        if self.traction_patches_m is not None:
+            from .composer import validate_patches
+
+            patches = validate_patches(self)
+
+            object.__setattr__(
+                self,
+                "traction_patches_m",
+                tuple(
+                    (p.edge, p.start_m, p.end_m, p.force_n)
+                    for p in patches
+                ),
+            )
         if nx * ny > 1_000_000:
             raise ValueError("Mesh exceeds the backend's one-million-cell run bound")
 
@@ -229,10 +247,12 @@ class LBracket2DConfig:
 
     def to_dict(self) -> dict:
         data = asdict(self)
+        if self.traction_patches_m is None:
+            data.pop("traction_patches_m")
         if self.support_segments_m is None:
             # Keep the original benchmark configuration/approval JSON unchanged.
             data.pop("support_segments_m")
-        if self.domain_kind == "lbracket" and self.edge_supports_m is None and self.point_supports_m is None and self.traction_interval_m is None and self.traction_edge == "right":
+        if self.domain_kind == "lbracket" and self.traction_patches_m is None and self.edge_supports_m is None and self.point_supports_m is None and self.traction_interval_m is None and self.traction_edge == "right":
             for key in ("domain_kind", "edge_supports_m", "point_supports_m", "traction_edge", "traction_interval_m"):
                 data.pop(key)
         return data

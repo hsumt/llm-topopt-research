@@ -14,6 +14,16 @@ st.navigation([
         title="Experiment lab",
         icon=":material/science:",
     ),
+    st.Page(
+        "ui/pages/explainer.py",
+        title="Explain decisions",
+        icon=":material/forum:",
+    ),
+    st.Page(
+        "ui/pages/composer_lab.py",
+        title="FEniCSx Composer",
+        icon=":material/account_tree:",
+    ),
     routes.BATCH,
     routes.JOBS,
     st.Page(routes.FLOW, title="Process flow", icon=":material/account_tree:"),

@@ -167,19 +167,67 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
     if rank == 0:
         print("Supports: " + json.dumps(support_audit), flush=True)
 
-    # External load: physical edge interval, converted from total N to Pa.
-    mt_traction, T, load_audit = build_traction(domain, config)
-    force = np.asarray(config.force_n, dtype=float)
 
-    ########################################################################################################################
-    # Initialize variational problem
-    ########################################################################################################################
+    # Legacy single-load problems preserve the original UFL formulation.
+    # Composer is activated only for explicitly supplied patch collections.
 
-    # Measures
-    ds = ufl.Measure("ds", domain=domain, subdomain_data=mt_traction, metadata=None)
-    dx = ufl.Measure("dx", domain=domain, metadata={"quadrature_degree": 8})  # (2D: pinned on the measure so every form and its derivatives use degree 8, the degree dolfinx estimates for the p-norm)
-    applied_load = comm.allreduce(fem.assemble_scalar(fem.form(lz * ufl.sqrt(ufl.inner(T, T)) * ds(1))), op=MPI.SUM)  # (lbracket: integrates the traction over the tagged facets, so every run logs the force actually applied)
-    if rank == 0: print("Applied load: %.6f N (target %.1f N)" % (applied_load, float(np.linalg.norm(force))), flush=True)  # (lbracket: logs the force actually applied, to catch facet-tagging errors)
+    dx = ufl.Measure(
+        "dx",
+        domain=domain,
+        metadata={"quadrature_degree": 8},
+    )
+
+    if config.traction_patches_m is None:
+        mt_traction, T, load_audit = build_traction(domain, config)
+        force = np.asarray(config.force_n, dtype=float)
+
+        ds = ufl.Measure(
+            "ds",
+            domain=domain,
+            subdomain_data=mt_traction,
+            metadata=None,
+        )
+
+        applied_load = comm.allreduce(
+            fem.assemble_scalar(
+                fem.form(
+                    lz * ufl.sqrt(ufl.inner(T, T)) * ds(1)
+                )
+            ),
+            op=MPI.SUM,
+        )
+
+        L = lz * ufl.inner(T, u_test) * ds(1)
+
+        loaded_area = comm.allreduce(
+            fem.assemble_scalar(
+                fem.form(1.0 * ds(1))
+            ),
+            op=MPI.SUM,
+        )
+
+    else:
+        from .composer import assemble_multi_tractions
+
+        (
+            L,
+            force,
+            loaded_area,
+            applied_load,
+            load_audit,
+        ) = assemble_multi_tractions(domain, u_test, config)
+
+    if rank == 0:
+        print(
+            "Applied load magnitude sum: %.6f N; net force: %s N"
+            % (applied_load, force.tolist()),
+            flush=True,
+        )
+
+        print(
+            "Traction audit: " + json.dumps(load_audit),
+            flush=True,
+        )
 
     # P-norm
     p_val = float(config.p_norm)
@@ -188,7 +236,6 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
 
 
     # Mechanical problem
-    L = lz * ufl.inner(T, u_test) * ds(1)  # (2D: the thickness turns the area integrals into the plate's forces and compliance)
 
     a = lz * d * ufl.inner(sigma(mu, lmbda, epsilon(u_trial)), epsilon(u_test)) * dx
 
@@ -249,7 +296,6 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
     if creation_error:
         raise RuntimeError(creation_error)
     comm.barrier()
-    loaded_area = comm.allreduce(fem.assemble_scalar(fem.form(1.0 * ds(1))), op=MPI.SUM)
     last_metrics = start = None
     frames = []
 
@@ -414,6 +460,7 @@ def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
             "supports": support_audit,
             "loaded_area_m2": float(loaded_area),
             "resultant_force_n": [float(v) for v in force],
+            "traction_audit": load_audit,
             "applied_load_magnitude_n": float(applied_load),
             "runtime_seconds": time.monotonic() - started,
             "dolfinx_version": dolfinx.__version__,

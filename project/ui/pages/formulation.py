@@ -54,6 +54,12 @@ def _geometry(fid: str, session) -> None:
         st.graphviz_chart(api.graph(spec), width="stretch")
     st.page_link(routes.FLOW, label="See how this was derived (process flow)", icon=":material/account_tree:",
                  query_params={"fid": fid})
+    st.page_link(
+        "ui/pages/explainer.py",
+        label="Ask why this decision was made",
+        icon=":material/forum:",
+        query_params={"fid": fid},
+    )
 
 
 def _precheck(formulation, check) -> None:
