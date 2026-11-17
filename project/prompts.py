@@ -47,8 +47,10 @@ Rules:
 - Assumptions: only assumptions the engineer explicitly states that no other
   field captures. Never your own interpretations. Do not repeat known load
   geometry, material parameters, or the stress exponent in assumptions.
-- No solver settings: mesh size, penalties, filters, optimizer settings,
-  tolerances or iteration limits.
+- Discretization: if the engineer explicitly provides a structured 2D mesh
+  count (nx × ny elements), preserve it in geometry.mesh_shape as [nx, ny].
+  Otherwise leave geometry.mesh_shape null. Never invent mesh resolution,
+  penalties, filters, optimizer settings, tolerances or iteration limits.
 - Keep names and descriptions short; no explanatory prose.
 """
 
@@ -138,7 +140,12 @@ Rules:
 - Lists: to add or change a material, load, constraint or region, replace the
   whole list and keep its unchanged entries. Never use negative or out-of-range
   indices. If a parent object is null, replace it with a complete object.
+- If the engineer explicitly confirms that multiple loads act together,
+  set load_case="simultaneous" on each load. If separate, preserve the separate
+  engineering intent; do not merge or relabel it as simultaneous.
 - Load cases combined in an objective use the objective's `aggregation` field.
+  The currently connected rectangular solver cannot execute multiple independent
+  cases; record intent rather than inventing a workaround.
 - resolved_issue_keys: list only issues the answers actually settle. It is
   recorded for review, not trusted.
 """
@@ -214,17 +221,28 @@ General rectangular 2D level-set contract (independent of the L-bracket template
   hole_role = "initial_void". Required geometry.parameters, with explicit length
   units: lx, ly, thickness, hole_radius, hole_centers (list of [x,y] pairs).
   No corner cut, passive masks or preserved holes are supported in this template.
+  If the engineer explicitly specifies a structured mesh such as 60 × 30
+  elements, record geometry.mesh_shape = [60, 30]. The deterministic compiler
+  checks counts and element aspect ratio against the stated geometry.
+  A clamp with x/y both fixed may use value = {"value": [0, 0], "unit": "mm"};
+  zero can also be implicit for kind "clamped". Never change a nonzero BC.
 - Supports may be on any exterior edge: boundary_conditions[i].location is
   "left", "right", "top", or "bottom", kind = "clamped", components
   chosen from ["x", "y"], interval = {"value":[start,end],"unit":"mm"}.
   For a single node roller/pin, use kind "clamped", location "point",
   point = {"value":[x,y],"unit":"mm"} and explicit components.
   Do not invent endpoints or infer symmetry from a named benchmark.
-- One uniform total force on an explicit outside boundary patch: loads[0]
+- One or more (maximum eight) uniform total-force traction patches. Each load
   has kind "total_force", location = "left"/"right"/"top"/"bottom",
-  interval = {"value":[start,end],"unit":"mm"}, magnitude with
-  explicit N/kN or supported units, and in-plane components or direction.
-  A point load is NOT equivalent to a finite traction patch.
+  interval = {"value":[start,end],"unit":"mm"}, and magnitude with explicit
+  N/kN or supported units and in-plane force components or signed direction.
+  A point force is NOT equivalent to a finite traction patch. Never collapse
+  two independently specified loads into their net resultant.
+- More than one patch is supported ONLY as one simultaneous static load case.
+  Set load_case = "simultaneous" on EACH load ONLY when the engineer explicitly
+  says they act together. If timing/case grouping is not specified, leave the
+  load_case fields unset: Python must ask the engineer before execution.
+  Different load cases, stress combinations and load envelopes are not supported.
 - Minimize compliance. Design variable is "material_distribution" or "level_set".
   optimization constraints: volume_fraction <= ... in region "domain".
   Stress (if required) only calibrated p=6 stress_p_norm <= ... in "domain".

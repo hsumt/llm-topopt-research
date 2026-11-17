@@ -5,6 +5,9 @@ import json
 import os
 from pathlib import Path
 import time
+from urllib.parse import urlparse
+
+from dotenv import load_dotenv
 from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -27,13 +30,101 @@ from project.prompts import (
 
 
 T = TypeVar("T", bound=BaseModel)
+
+# Load the project .env BEFORE selecting a model. Streamlit and CLI use
+# the same configuration; real environment variables always take priority.
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+
 PROVIDER = (os.getenv("FORMULATION_PROVIDER") or "anthropic").strip().lower()
-MODEL = os.getenv("FORMULATION_MODEL") or ("claude-sonnet-4-6" if PROVIDER == "anthropic" else "")
+MODEL = (
+    (os.getenv("FORMULATION_MODEL") or "").strip()
+    or ((os.getenv("FORMULATION_MODEL_A") or "").strip() if PROVIDER == "azure" else "")
+    or ("claude-sonnet-4-6" if PROVIDER == "anthropic" else "")
+)
 CACHE_DIR = Path(__file__).resolve().parents[1] / "artifacts" / "cache" / "formulation"
 
 
-def _client():
+def _transport() -> str:
+    """Route by model family; never mix Foundry/OpenAI and Claude APIs.
+
+    Trials run in isolated worker subprocesses. Their selected model is
+    supplied via FORMULATION_MODEL before this module is imported.
+    """
     if PROVIDER == "azure":
+        if MODEL.lower().startswith("claude-"):
+            mode = (os.getenv("FORMULATION_CLAUDE_TRANSPORT") or "foundry").strip().lower()
+            if mode == "foundry":
+                return "azure_claude"
+            if mode == "anthropic":
+                return "anthropic"
+            raise ModelCallError(
+                "invalid_claude_transport",
+                "FORMULATION_CLAUDE_TRANSPORT must be 'foundry' or 'anthropic'.",
+                "Correct the environment setting and restart the model worker.", "not_sent",
+            )
+        return "azure_openai"
+    if PROVIDER == "anthropic":
+        return "anthropic"
+    raise ModelCallError(
+        "unknown_provider", "FORMULATION_PROVIDER must be 'anthropic' or 'azure'.",
+        "Correct FORMULATION_PROVIDER and restart the app.", "not_sent",
+    )
+
+
+def _foundry_claude_base_url(endpoint: str) -> str:
+    """Accept a documented Foundry base or its full Messages target URI."""
+    endpoint = endpoint.strip().rstrip("/")
+    parsed = urlparse(endpoint)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
+        raise ModelCallError(
+            "invalid_claude_endpoint", "The Foundry Claude endpoint is not a valid HTTPS URL.",
+            "Use the Claude deployment's Target URI from Foundry.", "not_sent",
+        )
+    for suffix in ("/anthropic/v1/messages", "/anthropic/v1", "/anthropic"):
+        if parsed.path.endswith(suffix):
+            return endpoint[: -len(suffix)] + "/anthropic"
+    raise ModelCallError(
+        "invalid_claude_endpoint", "The Foundry Claude endpoint must use /anthropic.",
+        "Use https://<resource>.services.ai.azure.com/anthropic, "
+        "or the corresponding /anthropic/v1/messages Target URI.", "not_sent",
+    )
+
+
+def _client():
+    transport = _transport()
+    if transport == "azure_claude":
+        key = (
+            os.getenv("ANTHROPIC_FOUNDRY_API_KEY")
+            or os.getenv("AZURE_CLAUDE_API_KEY")
+        )
+        endpoint = (
+            os.getenv("AZURE_CLAUDE_ENDPOINT")
+            or os.getenv("ANTHROPIC_FOUNDRY_BASE_URL")
+            or ""
+        )
+        if not key or not endpoint:
+            raise ModelCallError(
+                "missing_claude_foundry_config",
+                "Foundry Claude needs a Claude deployment endpoint and Foundry API key.",
+                "Set AZURE_CLAUDE_ENDPOINT and ANTHROPIC_FOUNDRY_API_KEY "
+                "(or AZURE_CLAUDE_API_KEY). A direct ANTHROPIC_API_KEY is not a "
+                "Foundry credential. For direct Anthropic, explicitly set "
+                "FORMULATION_CLAUDE_TRANSPORT=anthropic.",
+                "not_sent",
+            )
+        base_url = _foundry_claude_base_url(endpoint)
+        try:
+            from anthropic import AnthropicFoundry
+        except ImportError:
+            raise ModelCallError(
+                "sdk_unavailable", "AnthropicFoundry is unavailable in this environment.",
+                "Install a compatible recent Anthropic Python SDK in /opt/ato.", "not_sent",
+            ) from None
+        return AnthropicFoundry(
+            api_key=key, base_url=base_url, timeout=45.0, max_retries=0,
+        )
+
+    if transport == "azure_openai":
         api_key = os.getenv("AZURE_OPENAI_API_KEY")
         endpoint = (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip().rstrip("/")
         if not api_key or not endpoint or not MODEL:
@@ -66,11 +157,8 @@ def _client():
                 "client_configuration_failed", "The Azure client could not be initialized.",
                 "Check the endpoint and container environment.", "not_sent",
             ) from None
-    if PROVIDER != "anthropic":
-        raise ModelCallError(
-            "unknown_provider", "FORMULATION_PROVIDER must be 'anthropic' or 'azure'.",
-            "Correct FORMULATION_PROVIDER and restart the app.", "not_sent",
-        )
+    # Direct Anthropic is available both for Anthropic-only applications
+    # and as an explicit per-Claude-family choice in mixed Azure batches.
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key:
         raise ModelCallError(
@@ -120,7 +208,13 @@ def _cache_key(
         "step": step,
         "model": MODEL,
         "provider": PROVIDER,
-        "endpoint": os.getenv("AZURE_OPENAI_ENDPOINT", "") if PROVIDER == "azure" else "",
+        "transport": _transport(),
+        "endpoint": (
+            os.getenv("AZURE_CLAUDE_ENDPOINT", "")
+            or os.getenv("ANTHROPIC_FOUNDRY_BASE_URL", "")
+        ) if _transport() == "azure_claude" else (
+            os.getenv("AZURE_OPENAI_ENDPOINT", "") if _transport() == "azure_openai" else ""
+        ),
         "prompt": prompt,
         "payload": payload,
     }
@@ -200,7 +294,7 @@ def _call_model(
     # The call record goes to the formulation trace whether the call succeeds or fails;
     # it holds the reply text but never exception text.
     key = _cache_key(step, prompt, payload)
-    call = {"step": step, "model": MODEL, "provider": PROVIDER, "cache_key": key, "cache_hit": False, "payload": payload,
+    call = {"step": step, "model": MODEL, "provider": PROVIDER, "transport": _transport(), "cache_key": key, "cache_hit": False, "payload": payload,
             "reply": None, "stop_reason": None, "tokens": None}
     started = time.monotonic()
     try:
@@ -249,7 +343,7 @@ def _call_model_once(call: dict, *, key: str, step: str, prompt: str, payload: d
 
     client = _client()
     try:
-        if PROVIDER == "azure":
+        if _transport() == "azure_openai":
             response = client.chat.completions.create(
                 model=MODEL,
                 max_completion_tokens=max_tokens,
@@ -282,7 +376,10 @@ def _call_model_once(call: dict, *, key: str, step: str, prompt: str, payload: d
             input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
             output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
     except Exception as error:
-        raise classify_provider_error(error, provider=PROVIDER) from None
+        classification = "azure_claude" if _transport() == "azure_claude" else (
+            "azure" if _transport() == "azure_openai" else "anthropic"
+        )
+        raise classify_provider_error(error, provider=classification) from None
 
     call.update(stop_reason=stop_reason,
                 tokens={"in": input_tokens, "out": output_tokens})

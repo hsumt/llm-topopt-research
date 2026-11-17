@@ -20,6 +20,8 @@ class Geometry(Model):
     physical_dimension: Literal[1, 2, 3] | None = None
     description: str | None = None
     parameters: dict[str,Value] = Field(default_factory=dict)
+    # Optional explicit engineer-specified structured-mesh count [nx, ny].
+    mesh_shape: tuple[StrictInt, StrictInt] | None = None
     regions: list[Region] = Field(default_factory=list)
 
 class Material(Model):

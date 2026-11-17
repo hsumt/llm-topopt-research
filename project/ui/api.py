@@ -526,10 +526,16 @@ def _block_config(config) -> list[dict]:
     blocks += [{"kind":"supports", "name":"point_zero_displacement",
                 "params":{"x_m":x,"y_m":y,"components":list(comps)}}
                for x,y,comps in config.point_supports_m or ()]
+    patches = config.traction_patches_m
+    if patches is None:
+        patches = ((config.traction_edge, *config.resolved_traction_interval, config.force_n),)
     blocks += [
-        {"kind":"loads", "name":"uniform_total_force_on_edge_interval",
-         "params":{"edge":config.traction_edge,"interval_m":list(config.resolved_traction_interval),
-                   "total_force_n":list(config.force_n)}},
+        {"kind": "loads", "name": "uniform_total_force_on_edge_interval",
+         "params": {"edge": edge, "interval_m": [start, end], "total_force_n": list(force),
+                    "load_case": "simultaneous" if config.traction_patches_m is not None else "single"}}
+        for edge, start, end, force in patches
+    ]
+    blocks += [
         {"kind":"objectives", "name":"compliance", "params":{"sense":"minimize"}},
         {"kind":"constraints", "name":"volume",
          "params":{"reference":"L domain" if config.domain_kind=="lbracket" else "rectangle",

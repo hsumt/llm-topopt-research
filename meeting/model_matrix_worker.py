@@ -38,45 +38,53 @@ def save(path: Path, payload: dict):
 
 
 def setup_model(deployment: str):
-    """Set the provider BEFORE importing production project.ai."""
+    """Select an isolated trial's deployment using production model routing.
+
+    Experiment Lab uses the same project.ai transport and credentials as
+    New Problem. It NEVER replaces ai._client or rewrites physics code.
+    """
     from dotenv import load_dotenv
+
+    # A trial runs in a fresh Python process, so this happens before ai import.
     load_dotenv(ROOT / ".env", override=False)
-    key = os.getenv("AZURE_OPENAI_API_KEY")
-    if not key:
-        raise RuntimeError("AZURE_OPENAI_API_KEY not configured")
+    deployment = str(deployment).strip()
+    if not deployment:
+        raise ValueError("Trial is missing its model deployment name")
+
     os.environ["FORMULATION_MODEL"] = deployment
-
+    # Both Azure OpenAI and Foundry Claude are hosted on Azure; project.ai
+    # chooses the correct API surface by the model family and Claude transport.
+    os.environ["FORMULATION_PROVIDER"] = "azure"
     if deployment.lower().startswith("claude-"):
-        endpoint = os.getenv("AZURE_CLAUDE_ENDPOINT", "").rstrip("/")
-        if not endpoint:
-            raise RuntimeError(
-                "Claude Foundry needs AZURE_CLAUDE_ENDPOINT ending "
-                "in /anthropic; OpenAI /openai/v1 will not work"
-            )
-        try:
-            from anthropic import AnthropicFoundry
-        except ImportError as e:
-            raise RuntimeError(
-                "Installed anthropic SDK does not provide AnthropicFoundry"
-            ) from e
-        os.environ["FORMULATION_PROVIDER"] = "anthropic"
-        from project import ai
+        # Respect an explicit 'anthropic' selection; otherwise use Foundry.
+        os.environ.setdefault("FORMULATION_CLAUDE_TRANSPORT", "foundry")
 
-        # Worker-local transport adapter. The production parse/review
-        # and Pydantic schema code are unchanged.
-        ai._client = lambda: AnthropicFoundry(
-            api_key=key, base_url=endpoint
+    from project import ai
+
+    if ai.MODEL != deployment or ai.PROVIDER != "azure":
+        raise RuntimeError(
+            "Model client was imported before the trial environment was "
+            "configured; model/provider does not match this job"
         )
-        provider = "foundry_claude"
-    else:
-        if not os.getenv("AZURE_OPENAI_ENDPOINT"):
-            raise RuntimeError("AZURE_OPENAI_ENDPOINT not configured")
-        os.environ["FORMULATION_PROVIDER"] = "azure"
-        from project import ai
-        provider = "azure_openai_v1"
 
-    if ai.MODEL != deployment:
-        raise RuntimeError("Import-time model selection mismatch")
+    transport = ai._transport()
+    is_claude = deployment.lower().startswith("claude-")
+    if is_claude and transport not in ("azure_claude", "anthropic"):
+        raise RuntimeError("Claude trial selected an invalid API transport")
+    if not is_claude and transport != "azure_openai":
+        raise RuntimeError("OpenAI trial selected an invalid API transport")
+
+    # Preserve the result metadata labels used by existing Experiment Lab.
+    provider = {
+        "azure_openai": "azure_openai_v1",
+        "azure_claude": "foundry_claude",
+        "anthropic": "direct_anthropic",
+    }[transport]
+    print(
+        f"Experiment worker route: model={deployment} "
+        f"transport={transport}",
+        flush=True,
+    )
     return ai, provider
 
 

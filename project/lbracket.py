@@ -532,14 +532,36 @@ def reference_spec() -> ProblemSpec:
 RECT_TEMPLATE = "rectangle2d_levelset"
 
 
+def _is_zero_displacement(value: Value | None, components: list[str]) -> bool:
+    """Accept scalar zero or a component-aligned zero vector, with length units.
+
+    Do not accept mixed/nonzero displacement, unsupported units, or malformed vectors.
+    """
+    if value is None:
+        return True  # `clamped` means homogeneous Dirichlet conditions.
+    scale = _factor(value, LENGTH_TO_M)
+    raw = value.value
+    if isinstance(raw, (tuple, list)):
+        return len(raw) == len(components) and all(
+            _number(item) * scale == 0.0 for item in raw
+        )
+    return _number(raw) * scale == 0.0
+
+
 def assess_rectangle(spec: ProblemSpec) -> SpecAssessment:
     from project.solver.lbracket2d.config import LBracket2DConfig
     issues: list[Issue] = []
+    questions: list[Question] = []
     cfg = {"domain_kind": "rectangle", "cut_length_m": 0.0, "nelx": 60}
 
-    def reject(field, why, kind="unsupported"):
-        issues.append(Issue(key=CODE_KEY_PREFIX + "rectangle_" + field.replace(".", "_"),
-                            field=field, description=why, kind=kind))
+    def reject(field, why, kind="unsupported", question=None):
+        key = CODE_KEY_PREFIX + "rectangle_" + field.replace(".", "_")
+        issues.append(Issue(key=key, field=field, description=why, kind=kind))
+        if question is not None:
+            questions.append(Question(
+                key=key + "_question", issue_keys=[key], prompt=question,
+                why=why, answer_type="text",
+            ))
 
     if spec.problem_kind != "optimization": reject("problem_kind", "Only optimization is supported")
     g = spec.geometry
@@ -548,6 +570,22 @@ def assess_rectangle(spec: ProblemSpec) -> SpecAssessment:
         return SpecAssessment(config=None,issues=issues,questions=[])
     if g.hole_role != HOLE_ROLE:
         reject("geometry.hole_role", "Only evolving initial holes are supported")
+    # The AI must preserve explicitly specified mesh counts. The existing
+    # ParaLeSTO backend requires a uniform square Cartesian grid.
+    if g.mesh_shape is not None:
+        nx, ny = g.mesh_shape
+        if nx < 6 or ny < 1:
+            reject("geometry.mesh_shape", "Explicit mesh counts must be positive and nx >= 6", "data")
+        elif "lx" in g.parameters and "ly" in g.parameters:
+            try:
+                lx = _scalar(g.parameters["lx"], LENGTH_TO_M)
+                ly = _scalar(g.parameters["ly"], LENGTH_TO_M)
+                if lx <= 0 or ly <= 0 or not math.isclose(lx / nx, ly / ny, rel_tol=1e-9):
+                    reject("geometry.mesh_shape", "Requested mesh is incompatible with the backend's square elements", "unsupported")
+                else:
+                    cfg["nelx"] = nx
+            except ValueError:
+                pass  # Geometry-specific issue is reported by the existing checks.
     valid_fields={"lx", "ly", "thickness", "hole_radius", "hole_centers"}
     if set(g.parameters) - valid_fields or any(r.role not in {"design","initial_void","load","support"} for r in g.regions):
         reject("geometry", "An additional geometric or protected region is not implemented")
@@ -586,8 +624,9 @@ def assess_rectangle(spec: ProblemSpec) -> SpecAssessment:
             continue
         if bc.value is not None:
             try:
-                if _scalar(bc.value,LENGTH_TO_M)!=0: raise ValueError()
-            except ValueError:
+                if not _is_zero_displacement(bc.value, bc.components):
+                    raise ValueError("nonzero or malformed displacement")
+            except (TypeError, ValueError):
                 reject(field+".value","Only zero-displacement restraints are implemented")
                 continue
         if bc.point is not None and bc.interval is None:
@@ -606,43 +645,93 @@ def assess_rectangle(spec: ProblemSpec) -> SpecAssessment:
             reject(field,"Supports require an edge with explicit interval or a point coordinate", "data")
     cfg["edge_supports_m"]=tuple(edges)
     cfg["point_supports_m"]=tuple(points) if points else None
-    if len(spec.loads)!=1:
-        reject("loads","Exactly one uniformly distributed total force is currently supported")
+    # The LLM supplies typed intent; deterministic Python translates it.
+    # Separate load cases and ambiguous load combinations are NOT silently merged.
+    if not spec.loads:
+        reject("loads", "At least one applied load is required", "data")
+    elif len(spec.loads) > 8:
+        reject("loads", "Composer supports at most eight traction patches")
     else:
-        load=spec.loads[0]
-        if load.kind != LOAD_KIND or load.location not in {"left","right","top","bottom"}:
-            reject("loads.0","Only an edge-distributed total force is currently supported")
-        else: cfg["traction_edge"]=load.location
-        try:
-            factor=_factor(load.interval,LENGTH_TO_M)
-            a,b=load.interval.value
-            a,b=_number(a)*factor,_number(b)*factor
-            cfg["traction_interval_m"]=(a,b)
-            cfg["load_patch_m"]=round(b-a,12)
-        except (TypeError,ValueError,AttributeError): reject("loads.0.interval","The traction edge interval must be an explicit [start,end] length", "data")
-        try:
-            factor=_factor(load.magnitude,FORCE_TO_N)
-            raw=load.magnitude.value
-            if isinstance(raw,(tuple,list)) and len(raw)==2:
-                cfg["force_n"]=tuple(_number(v)*factor for v in raw)
-            else:
-                direction=FORCE_DIRECTIONS[load.direction]
-                cfg["force_n"]=tuple(_number(raw)*factor*v for v in direction)
-        except (TypeError,ValueError,KeyError,AttributeError): reject("loads.0.magnitude","The total load needs numeric in-plane force components with units","data")
+        multiple = len(spec.loads) > 1
+        if multiple and any(_token(load.load_case) != "simultaneous" for load in spec.loads):
+            reject(
+                "loads.load_case",
+                "Multiple loads are not identified as one explicitly simultaneous load case; "
+                "they cannot be combined by assumption.",
+                "decision",
+                question=("Do all these loads act simultaneously in one load case, or do "
+                          "they represent separate loading scenarios? The present solver "
+                          "can optimize only one simultaneous load case."),
+            )
+
+        patches = []
+        for i, load in enumerate(spec.loads):
+            field = f"loads.{i}"
+            if load.kind != LOAD_KIND or load.location not in {"left", "right", "top", "bottom"}:
+                reject(field, "Only a uniformly distributed total force on an exterior edge is supported")
+                continue
+            try:
+                factor = _factor(load.interval, LENGTH_TO_M)
+                a, b = load.interval.value
+                a, b = _number(a) * factor, _number(b) * factor
+                if not 0 <= a < b:
+                    raise ValueError("interval must increase")
+            except (TypeError, ValueError, AttributeError):
+                reject(field + ".interval", "Each load requires an explicit increasing [start,end] length interval", "data")
+                continue
+            try:
+                factor = _factor(load.magnitude, FORCE_TO_N)
+                raw = load.magnitude.value
+                if isinstance(raw, (tuple, list)) and len(raw) == 2:
+                    force = tuple(_number(x) * factor for x in raw)
+                    if load.direction:
+                        direction = FORCE_DIRECTIONS[(load.direction or "").strip().lower()]
+                        # A direction and a vector must express the same in-plane force.
+                        cross = force[0] * direction[1] - force[1] * direction[0]
+                        along = force[0] * direction[0] + force[1] * direction[1]
+                        if not math.isclose(cross, 0.0, rel_tol=1e-10, abs_tol=1e-8) or along <= 0:
+                            raise ValueError("force vector and stated direction disagree")
+                else:
+                    direction = FORCE_DIRECTIONS[(load.direction or "").strip().lower()]
+                    scalar = _number(raw) * factor
+                    if scalar <= 0:
+                        raise ValueError("scalar force magnitude must be positive")
+                    force = tuple(scalar * component for component in direction)
+                if force == (0, 0):
+                    raise ValueError("zero load")
+            except (TypeError, ValueError, KeyError, AttributeError):
+                reject(field + ".magnitude", "Each load needs a nonzero in-plane force vector, or a positive magnitude with supported direction and explicit force units", "data")
+                continue
+            patches.append((load.location, a, b, force))
+
+        # Fail closed on partial compilation. Never drop an invalid load.
+        if len(patches) == len(spec.loads):
+            first = patches[0]
+            cfg["traction_edge"] = first[0]
+            cfg["traction_interval_m"] = (first[1], first[2])
+            cfg["load_patch_m"] = round(first[2] - first[1], 12)
+            cfg["force_n"] = tuple(sum(p[3][j] for p in patches) for j in (0, 1))
+            if multiple:
+                # This field is assembled exclusively by verified Python/UFL.
+                cfg["traction_patches_m"] = tuple(patches)
     opt=spec.optimization
     if opt is None:
         reject("optimization","Objective and constraints are required","data")
     else:
         if opt.design_variable not in {DESIGN_VARIABLE,"level_set"}:
             reject("optimization.design_variable","Only evolving material/level-set design is implemented")
-        if len(opt.objectives)!=1 or opt.objectives[0].sense!="minimize" or opt.objectives[0].quantity!=OBJECTIVE:
-            reject("optimization.objectives","Only single-case compliance minimization is implemented")
+        if (len(opt.objectives) != 1 or opt.objectives[0].sense != "minimize"
+                or opt.objectives[0].quantity != OBJECTIVE
+                or opt.objectives[0].aggregation not in (None, "")):
+            reject("optimization.objectives", "Only one simultaneous load case with a single compliance objective and no cross-case aggregation is implemented")
         if opt.p_norm_exponent is not None and opt.p_norm_exponent!=int(P_NORM):
             reject("optimization.p_norm_exponent","Only p=6 is implemented")
         vol=[c for c in opt.constraints if c.quantity==VOLUME_QUANTITY]
         stress=[c for c in opt.constraints if c.quantity==STRESS_QUANTITY]
         if len(vol)!=1 or vol[0].relation!="<=" or vol[0].region!="domain":
-            reject("optimization.constraints","One volume-fraction bound over the entire rectangular domain is required")
+            actual = [(c.relation, c.region) for c in vol]
+            reject("optimization.constraints", "One volume-fraction upper bound must explicitly reference region 'domain'; "
+                   f"saved (relation, region) values: {actual!r}. Never infer the reference domain.")
         else:
             try: cfg["volume_fraction"]=_fraction(vol[0].limit)
             except (TypeError,ValueError): reject("optimization.constraints","Missing/invalid volume fraction","data")
@@ -658,9 +747,9 @@ def assess_rectangle(spec: ProblemSpec) -> SpecAssessment:
     if spec.assumptions or (spec.manufacturing and (spec.manufacturing.process or spec.manufacturing.requirements)):
         reject("assumptions","Unmapped assumptions/manufacturing requirements cannot be enforced")
     if issues:
-        return SpecAssessment(config=None,issues=issues,questions=[])
+        return SpecAssessment(config=None, issues=issues, questions=questions[:MAX_QUESTIONS])
     try:
-        return SpecAssessment(config=LBracket2DConfig.from_dict(cfg),issues=[],questions=[])
-    except (ValueError,TypeError) as e:
-        reject("config",str(e),"data")
-        return SpecAssessment(config=None,issues=issues,questions=[])
+        return SpecAssessment(config=LBracket2DConfig.from_dict(cfg), issues=[], questions=[])
+    except (ValueError, TypeError) as e:
+        reject("config", "Solver configuration rejected: " + str(e), "data")
+        return SpecAssessment(config=None, issues=issues, questions=questions[:MAX_QUESTIONS])

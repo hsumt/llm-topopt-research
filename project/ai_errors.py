@@ -44,8 +44,16 @@ def classify_error(error: Exception) -> ModelCallError:
 
 def classify_provider_error(error: Exception, *, provider: str = "anthropic") -> ModelCallError:
     """Classify a provider failure without reading its body or message."""
-    service = "Azure Foundry" if provider == "azure" else "Anthropic"
-    key_name = "AZURE_OPENAI_API_KEY" if provider == "azure" else "ANTHROPIC_API_KEY"
+    service = {
+        "azure": "Azure Foundry OpenAI",
+        "azure_claude": "Azure Foundry Claude",
+        "anthropic": "Anthropic",
+    }.get(provider, "Model provider")
+    key_name = {
+        "azure": "AZURE_OPENAI_API_KEY",
+        "azure_claude": "ANTHROPIC_FOUNDRY_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+    }.get(provider, "provider API key")
     if isinstance(error, ModelCallError):
         return error
     status = getattr(error, "status_code", None)
