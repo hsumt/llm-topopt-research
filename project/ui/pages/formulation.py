@@ -2,7 +2,9 @@
 import matplotlib.pyplot as plt
 import streamlit as st
 
-from project.ui import api, routes
+from project.services import formulations as api
+from project.services import runs as run_api
+from project.ui import routes
 from project.ui.components import (diagnostics, spec_view, result_view)
 from project.ui.components.spec_view import md
 
@@ -146,8 +148,8 @@ def _run(fid: str, record) -> None:
     notice = st.session_state.get("run_notices", {}).pop(fid, None)
     if notice:
         st.error(f"Approved, but the run did not start: {notice}")
-    actions = api.run_actions(fid)
-    info = api.run_info(fid)
+    actions = run_api.run_actions(fid)
+    info = run_api.run_info(fid)
     if actions["can_run"]:
         entry = next((e for e in record.entries if e.fid == fid), None) if record else None
         budget = entry.budget if entry else {}
@@ -155,7 +157,7 @@ def _run(fid: str, record) -> None:
         with st.container(horizontal=True, vertical_alignment="center"):
             if st.button("Run approved plan", type="primary", icon=":material/play_arrow:"):
                 try:
-                    api.launch(fid)
+                    run_api.launch(fid)
                 except (ValueError, RuntimeError, OSError) as error:
                     st.error(str(error))
                 else:
@@ -181,7 +183,7 @@ def _approve_again(fid: str, label: str) -> None:
 
 @st.fragment(run_every=3)
 def _run_live(fid: str) -> None:
-    info = api.run_info(fid)
+    info = run_api.run_info(fid)
     if info is None or info["state"] not in ("starting", "running"):
         st.rerun()   # the whole page: a finished run is drawn once, without refreshing
     _run_result(fid, info)
@@ -381,7 +383,7 @@ if view == "Overview":
             else:
                 st.rerun()
     elif state == "approved":
-        record = api.get_approval(formulation.approval_id) if formulation.approval_id else None
+        record = run_api.get_approval(formulation.approval_id) if formulation.approval_id else None
         if record:
             st.caption(f"Approved by {md(record.approver)} · {diagnostics.status_when(record.approved_at)}")
             st.page_link(routes.APPROVAL, label="Approved plan and parameters",
@@ -428,7 +430,7 @@ else:  # Evidence and provenance
     if session is not None:
         _usage(session)
     if state == "approved":
-        info = api.run_info(fid)
+        info = run_api.run_info(fid)
         if info:
             with st.expander("Run receipt"):
                 st.json({key: info.get(key) for key in ("run", "state", "budget", "config")})

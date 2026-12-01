@@ -19,7 +19,7 @@ def main():
     for n in ranks:
         for rep in range(1,a.repeats+1):
             tag=f'r{n}_rep{rep}';out=root/tag;row={'ranks':n,'repeat':rep,'status':'not_started'}
-            cmd=[sys.executable,'-u','-m','project.solver.lbracket2d.main','--case','cantilever2d','--output',str(out),'--max-iterations',str(a.iterations)]
+            cmd=[sys.executable,'-u','-m','project.solver.structural2d.main','--case','cantilever2d','--output',str(out),'--max-iterations',str(a.iterations)]
             if n>1:
                 if not shutil.which('mpiexec'):row['status']='mpi_unavailable';rows.append(row);continue
                 cmd=['mpiexec','-n',str(n),*cmd]

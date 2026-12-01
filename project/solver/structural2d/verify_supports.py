@@ -1,7 +1,7 @@
 """One-command acceptance for the generalized 2-D structural interface.
 
-    python -m project.solver.lbracket2d.verify_supports          # typed contracts + FEA boundary assembly
-    python -m project.solver.lbracket2d.verify_supports --full   # above + 1-iteration optimizations
+    python -m project.solver.structural2d.verify_supports          # typed contracts + FEA boundary assembly
+    python -m project.solver.structural2d.verify_supports --full   # above + 1-iteration optimizations
 
 The first path deliberately does NOT initialize ParaLeSTO: it isolates FE
 boundary/force assembly from the pre-existing integrated native startup crash.
@@ -18,8 +18,8 @@ from uuid import uuid4
 from dataclasses import replace
 from pathlib import Path
 
-from .config import LBracket2DConfig, case_config, case_spec, reference_cases
-from project.lbracket import assess_spec
+from .config import Structural2DConfig, case_config, case_spec, reference_cases
+from project.formulation.validation import assess_spec
 
 
 def verify_specs():
@@ -28,7 +28,7 @@ def verify_specs():
         a=assess_spec(spec)
         assert a.ready, (name,[i.description for i in a.issues])
         assert a.config.to_dict()==config.to_dict(), (name,"spec -> config lost information")
-        assert LBracket2DConfig.from_dict(config.to_dict()).to_dict()==config.to_dict(), name
+        assert Structural2DConfig.from_dict(config.to_dict()).to_dict()==config.to_dict(), name
         assert config.mesh_shape[0]*config.mesh_shape[1]>0
         print("PASS typed round-trip:",name)
     original=case_config("simplified_2D_holes")
@@ -49,7 +49,7 @@ def verify_rejections():
         try: replace(case_config(name),**changes)
         except ValueError: print("PASS fail-closed:",why)
         else: raise AssertionError("Incorrectly accepted "+why)
-    from project.models import Value
+    from project.formulation.models import Value
     bad=case_spec("cantilever2d")
     bad.loads[0].interval=Value(value=[0,.01],unit="m")
     shifted = assess_spec(bad)
@@ -98,7 +98,7 @@ def verify_full_runs():
         out=root/name
         log=root/(name+".log")
         with log.open("w") as handle:
-            proc=subprocess.run([sys.executable,"-m","project.solver.lbracket2d.main",
+            proc=subprocess.run([sys.executable,"-m","project.solver.structural2d.main",
                                  "--config",str(path),"--output",str(out),"--max-iterations","1"],
                                 stdout=handle,stderr=subprocess.STDOUT,check=False)
         if proc.returncode:

@@ -18,7 +18,7 @@ import sys
 
 import streamlit as st
 
-from project.solver.lbracket2d.composer import (
+from project.solver.structural2d.composer import (
     two_patch_demo,
     validate_patches,
 )
@@ -313,7 +313,7 @@ if st.button(
         "-X",
         "faulthandler",
         "-m",
-        "project.solver.lbracket2d.main",
+        "project.solver.structural2d.main",
         "--config",
         str(config_path),
         "--output",

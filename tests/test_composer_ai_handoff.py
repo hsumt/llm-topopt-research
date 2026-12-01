@@ -11,11 +11,11 @@ from types import SimpleNamespace
 from unittest import TestCase, main
 from unittest.mock import patch
 
-from project import lbracket
-from project.models import ProblemSpec, Review, Session, Value
-from project.solver.lbracket2d.config import LBracket2DConfig, reference_cases
-from project.ui.api import _block_config
-from project.workflow import ready_to_try
+from project.formulation import validation
+from project.formulation.models import ProblemSpec, Review, Session, Value
+from project.solver.structural2d.config import Structural2DConfig, reference_cases
+from project.services.formulations import _block_config
+from project.formulation.workflow import ready_to_try
 
 
 def problem(*, multiple: bool = True, simultaneous: bool = True) -> ProblemSpec:
@@ -67,7 +67,7 @@ def problem(*, multiple: bool = True, simultaneous: bool = True) -> ProblemSpec:
 
 class TestComposerAIHandoff(TestCase):
     def test_one_load_retains_legacy_config(self):
-        assessment = lbracket.assess_spec(problem(multiple=False, simultaneous=False))
+        assessment = validation.assess_spec(problem(multiple=False, simultaneous=False))
         self.assertTrue(assessment.ready, [i.description for i in assessment.issues])
         self.assertIsNone(getattr(assessment.config, "traction_patches_m", None))
         self.assertEqual(tuple(assessment.config.force_n), (0, -400))
@@ -75,15 +75,15 @@ class TestComposerAIHandoff(TestCase):
     def test_explicit_zero_displacement_vector_is_valid(self):
         spec = problem()
         spec.boundary_conditions[0].value = Value(value=[0, 0], unit="mm")
-        result = lbracket.assess_spec(spec)
+        result = validation.assess_spec(spec)
         self.assertFalse(any(i.field == "boundary_conditions.0.value" for i in result.issues))
-        if "traction_patches_m" in {f.name for f in fields(LBracket2DConfig)}:
+        if "traction_patches_m" in {f.name for f in fields(Structural2DConfig)}:
             self.assertTrue(result.ready, [i.description for i in result.issues])
 
     def test_nonzero_displacement_vector_still_rejected(self):
         spec = problem()
         spec.boundary_conditions[0].value = Value(value=[0, 1], unit="mm")
-        result = lbracket.assess_spec(spec)
+        result = validation.assess_spec(spec)
         self.assertFalse(result.ready)
         self.assertTrue(any(i.field == "boundary_conditions.0.value" for i in result.issues))
 
@@ -94,19 +94,19 @@ class TestComposerAIHandoff(TestCase):
         def catch(data):
             captured.update(data)
             return SimpleNamespace(**data)
-        with patch.object(LBracket2DConfig, "from_dict", side_effect=catch):
-            result = lbracket.assess_spec(spec)
+        with patch.object(Structural2DConfig, "from_dict", side_effect=catch):
+            result = validation.assess_spec(spec)
         self.assertTrue(result.ready, [i.description for i in result.issues])
         self.assertEqual(captured["nelx"], 60)
         spec.geometry.mesh_shape = (60, 35)
-        result = lbracket.assess_spec(spec)
+        result = validation.assess_spec(spec)
         self.assertFalse(result.ready)
         self.assertTrue(any(i.field == "geometry.mesh_shape" for i in result.issues))
 
     def test_missing_volume_region_is_not_assumed(self):
         spec = problem()
         spec.optimization.constraints[0].region = None
-        result = lbracket.assess_spec(spec)
+        result = validation.assess_spec(spec)
         self.assertFalse(result.ready)
         self.assertTrue(any(i.field == "optimization.constraints" for i in result.issues))
 
@@ -115,8 +115,8 @@ class TestComposerAIHandoff(TestCase):
         def catch(data):
             captured.update(data)
             return SimpleNamespace(**data)
-        with patch.object(LBracket2DConfig, "from_dict", side_effect=catch):
-            assessment = lbracket.assess_spec(problem())
+        with patch.object(Structural2DConfig, "from_dict", side_effect=catch):
+            assessment = validation.assess_spec(problem())
         self.assertTrue(assessment.ready, [i.description for i in assessment.issues])
         self.assertEqual(captured["force_n"], (0, -1000))
         expected = (("right", .018, .026, (0., -400.)),
@@ -131,7 +131,7 @@ class TestComposerAIHandoff(TestCase):
 
     def test_missing_case_blocks_with_deterministic_question(self):
         spec = problem(simultaneous=False)
-        result = lbracket.assess_spec(spec)
+        result = validation.assess_spec(spec)
         self.assertFalse(result.ready)
         self.assertTrue(any(i.kind == "decision" and i.key == "solver_rectangle_loads_load_case"
                             for i in result.issues))
@@ -142,12 +142,12 @@ class TestComposerAIHandoff(TestCase):
     def test_separate_load_cases_cannot_be_summed(self):
         spec = problem()
         spec.loads[1].load_case = "LC2"
-        self.assertFalse(lbracket.assess_spec(spec).ready)
+        self.assertFalse(validation.assess_spec(spec).ready)
 
     def test_missing_second_patch_interval_never_drops_that_load(self):
         spec = problem()
         spec.loads[1].interval = None
-        result = lbracket.assess_spec(spec)
+        result = validation.assess_spec(spec)
         self.assertFalse(result.ready)
         self.assertTrue(any(i.field == "loads.1.interval" for i in result.issues))
         self.assertIsNone(result.config)
@@ -155,19 +155,19 @@ class TestComposerAIHandoff(TestCase):
     def test_conflicting_vector_and_direction_rejected(self):
         spec = problem()
         spec.loads[0].direction = "+y"
-        result = lbracket.assess_spec(spec)
+        result = validation.assess_spec(spec)
         self.assertFalse(result.ready)
         self.assertTrue(any(i.field == "loads.0.magnitude" for i in result.issues))
 
     def test_multi_case_aggregation_rejected(self):
         spec = problem()
         spec.optimization.objectives[0].aggregation = "max"
-        result = lbracket.assess_spec(spec)
+        result = validation.assess_spec(spec)
         self.assertFalse(result.ready)
         self.assertTrue(any(i.field == "optimization.objectives" for i in result.issues))
 
     def test_run_plan_refuses_ambiguous_grouping(self):
-        from project.execution import run_plan
+        from project.services.execution import run_plan
         spec = problem(simultaneous=False)
         session = Session(original_request="Two loads", spec=spec,
                           review=Review(), parse_completed=True)
@@ -177,7 +177,7 @@ class TestComposerAIHandoff(TestCase):
     def test_unsupported_point_load_cannot_be_reinterpreted(self):
         spec = problem()
         spec.loads[1].kind = "point_force"
-        self.assertFalse(lbracket.assess_spec(spec).ready)
+        self.assertFalse(validation.assess_spec(spec).ready)
 
     def test_approval_preview_displays_separate_forces(self):
         legacy = reference_cases()["cantilever2d_partial"]
@@ -197,12 +197,12 @@ class TestComposerAIHandoff(TestCase):
             with self.subTest(name=name):
                 data = config.to_dict()
                 self.assertNotIn("traction_patches_m", data)
-                self.assertEqual(LBracket2DConfig.from_dict(data), config)
+                self.assertEqual(Structural2DConfig.from_dict(data), config)
 
     def test_actual_composer_config_when_installed(self):
-        if "traction_patches_m" not in {f.name for f in fields(LBracket2DConfig)}:
+        if "traction_patches_m" not in {f.name for f in fields(Structural2DConfig)}:
             self.skipTest("Snapshot predates Composer; run in actual feature branch")
-        result = lbracket.assess_spec(problem())
+        result = validation.assess_spec(problem())
         self.assertTrue(result.ready, [i.description for i in result.issues])
         self.assertEqual(len(result.config.traction_patches_m), 2)
         self.assertEqual(result.config.force_n, (0.0, -1000.0))

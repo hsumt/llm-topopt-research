@@ -1,18 +1,19 @@
 """Approval, run lifecycle and result inspection.
 
-This module shares the persisted formulation session and lock from ui.api.
-Numerical execution remains exclusively in project.execution.
+This module shares the persisted formulation session and lock from services.formulations.
+Numerical execution remains exclusively in project.services.execution.
 """
 from __future__ import annotations
 import json
 import uuid
 import zipfile
 from pathlib import Path
-from project import execution, storage
-from project.execution import run_plan
-from project.models import Session
-from project.solver.lbracket2d.config import LBracket2DConfig
-from project.ui.api import (
+from project import storage
+from project.services import execution
+from project.services.execution import run_plan
+from project.formulation.models import Session
+from project.solver.structural2d.config import Structural2DConfig
+from project.services.formulations import (
     APPROVALS, _ID, _lock, _read, _dir, _set_status, _load_session,
     Precheck, PlanEntry, Approval, Formulation, get, precheck, trace,
 )
@@ -110,7 +111,7 @@ def run_info(fid: str) -> dict | None:
         pass   # not written yet, or caught mid-write; the next refresh reads it
     config = _read(run_dir / "config.json") or {}
     try:
-        cut_cells = LBracket2DConfig.from_dict(config).cut_cells
+        cut_cells = Structural2DConfig.from_dict(config).cut_cells
     except (ValueError, TypeError):
         cut_cells = 0
     budget = (_read(run_dir / "approval.json") or {}).get("max_iterations") or (summary or {}).get("requested_iterations")

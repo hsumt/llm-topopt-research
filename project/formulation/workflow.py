@@ -1,9 +1,9 @@
-from project import trace
-from project.ai import parse_problem, resolve_answers, review_problem
-from project.ai_errors import ModelCallError, classify_error
-from project.lbracket import MAX_QUESTIONS, assess_spec, combine_review
-from project.models import ModelFailure, ProblemSpec, Resolution, Review, Revision, Session
-from project.spec_normalization import normalize_spec, source_alignment_issues
+from project.evidence import trace
+from project.agents.client import parse_problem, resolve_answers, review_problem
+from project.agents.errors import ModelCallError, classify_error
+from project.formulation.validation import MAX_QUESTIONS, assess_spec, combine_review
+from project.formulation.models import ModelFailure, ProblemSpec, Resolution, Review, Revision, Session
+from project.formulation.normalization import normalize_spec, source_alignment_issues
 
 
 UNPARSED_NAME = "Unparsed request"   # name of the placeholder spec before a successful parse

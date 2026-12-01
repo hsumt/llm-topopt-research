@@ -3,10 +3,10 @@
 main.run and the element-form preview both start from build_level_set, so the preview
 shows exactly the design the solver starts from (checked against a run's iteration 0).
 """
-from .config import LBracket2DConfig
+from .config import Structural2DConfig
 
 
-def build_level_set(config: LBracket2DConfig):
+def build_level_set(config: Structural2DConfig):
     """The ParaLeSTO level-set module (PyLevelSetModule) seeded with the starting design."""
     from pyparalesto.pylsm2d import PyInput, PyLevelSetModule
 
@@ -52,7 +52,7 @@ def build_level_set(config: LBracket2DConfig):
     return PyLevelSetModule(pyinit)
 
 
-def initial_densities(config: LBracket2DConfig):
+def initial_densities(config: Structural2DConfig):
     """Element area fractions of the starting design from ParaLeSTO, as a (nely, nelx) array."""
     import numpy as np
 

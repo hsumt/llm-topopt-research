@@ -66,10 +66,10 @@ def expected_state(prompt_id):
 def measure(prompt_id, form):
     from project.experiments.benchmark import FIELDS, same, session_metrics
     from project.experiments.metrics import same_config, configuration_differences
-    from project.lbracket import assess_spec
-    from project.models import CODE_KEY_PREFIX
-    from project.solver.lbracket2d.config import case_config
-    from project.spec_normalization import source_alignment_issues
+    from project.formulation.validation import assess_spec
+    from project.formulation.models import CODE_KEY_PREFIX
+    from project.solver.structural2d.config import case_config
+    from project.formulation.normalization import source_alignment_issues
 
     expected = expected_state(prompt_id)
     session = form.session
@@ -143,7 +143,7 @@ def main():
     p.add_argument('--cases', nargs='+', choices=CASES, default=list(CASES))
     p.add_argument('--repeats', type=int, default=1)
     p.add_argument('--live', action='store_true', help='Explicitly authorize paid model calls')
-    p.add_argument('--model', help='Override configured deployment before importing project.ai')
+    p.add_argument('--model', help='Override configured deployment before importing project.agents.client')
     p.add_argument('--provider', choices=['azure', 'anthropic'])
     p.add_argument('--timeout', type=float, default=240.)
     args = p.parse_args()
@@ -164,8 +164,8 @@ def main():
         os.environ['FORMULATION_MODEL'] = args.model
     if args.provider:
         os.environ['FORMULATION_PROVIDER'] = args.provider
-    from project import ai
-    from project.ui import api
+    from project.agents import client as ai
+    from project.services import formulations as api
     print(f'Model: {ai.MODEL}; provider: {ai.PROVIDER}; transport: {ai._transport()}', flush=True)
     if not ai.MODEL:
         p.error('No configured model deployment')

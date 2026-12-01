@@ -2,7 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from project.ai_errors import RequestState
+from project.agents.errors import RequestState
 
 class Model(BaseModel): # throws errors if extra comes in
     model_config = ConfigDict(extra="forbid")

@@ -10,7 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from project import storage, trace
+from project import storage
+from project.evidence import trace
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMULATIONS = ROOT / "artifacts" / "formulations"
@@ -383,7 +384,7 @@ def azure_explanation(
     Does not modify the engineering problem.
     """
 
-    from project import ai
+    from project.agents import client as ai
 
     if (
         ai.PROVIDER != "azure"

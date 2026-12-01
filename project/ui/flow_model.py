@@ -9,9 +9,12 @@ import io
 import json
 from pathlib import Path
 
-from project import prompts, trace
-from project.lbracket import MAX_QUESTIONS
-from project.ui import api, citations
+from project.agents import prompts
+from project.evidence import trace
+from project.formulation.validation import MAX_QUESTIONS
+from project.services import formulations as api
+from project.services import runs as run_api
+from project.ui import citations
 
 
 RULES = {
@@ -86,88 +89,88 @@ def _blob_text(folder, ref) -> str | None:
 # Step descriptions for the flow drawer: (summary, summary anchor, [(bullet, anchor), ...]).
 # Anchors are resolved by project/ui/citations.py into the code that implements each claim.
 ABOUT = {
-    "Design brief": ("What the engineer asked for, in their own words.", "project.ui.api:start_formulation", [
-        ("Free text plus optional references and conventions; empty outline headings are dropped.", "project.ui.api:clean_brief"),
-        ("Stored once and never changed; every later value must trace back to it or to an answer.", "project.ui.api:start_formulation"),
+    "Design brief": ("What the engineer asked for, in their own words.", "project.services.formulations:start_formulation", [
+        ("Free text plus optional references and conventions; empty outline headings are dropped.", "project.services.formulations:clean_brief"),
+        ("Stored once and never changed; every later value must trace back to it or to an answer.", "project.services.formulations:start_formulation"),
     ]),
-    "Parse brief": ("A model turns the brief into a structured specification.", "project.ai:parse_problem", [
-        ("Prompt parts: Parse rules and the Solver contract (hover the chips).", "project/prompts.py#\"parse\": ((\"Parse rules\""),
-        ("Records only what is stated; anything unstated stays empty.", "project/prompts.py#Leave every decision missing"),
-        ("The reply must match the ProblemSpec schema or the step fails.", "project.ai:_validate_response"),
+    "Parse brief": ("A model turns the brief into a structured specification.", "project.agents.client:parse_problem", [
+        ("Prompt parts: Parse rules and the Solver contract (hover the chips).", "project/agents/prompts.py#\"parse\": ((\"Parse rules\""),
+        ("Records only what is stated; anything unstated stays empty.", "project/agents/prompts.py#Leave every decision missing"),
+        ("The reply must match the ProblemSpec schema or the step fails.", "project.agents.client:_validate_response"),
     ]),
-    "Parsed?": ("Code checks that the model returned a schema-valid specification.", "project.workflow:start_session", [
-        ("YES: the specification is stored as version 0.", "project/workflow.py#trace.parsed(spec)"),
-        ("NO: the failure is recorded and the engineer can retry.", "project.workflow:_failed"),
+    "Parsed?": ("Code checks that the model returned a schema-valid specification.", "project.formulation.workflow:start_session", [
+        ("YES: the specification is stored as version 0.", "project/formulation/workflow.py#trace.parsed(spec)"),
+        ("NO: the failure is recorded and the engineer can retry.", "project.formulation.workflow:_failed"),
     ]),
-    "Specification": ("The structured problem at this point in the formulation.", "project.models:ProblemSpec", [
-        ("Geometry, material, supports, loads, objective and constraints.", "project.models:ProblemSpec"),
-        ("Version 0 comes from the parse; later versions come from applied edits.", "project.workflow:apply_resolution"),
+    "Specification": ("The structured problem at this point in the formulation.", "project.formulation.models:ProblemSpec", [
+        ("Geometry, material, supports, loads, objective and constraints.", "project.formulation.models:ProblemSpec"),
+        ("Version 0 comes from the parse; later versions come from applied edits.", "project.formulation.workflow:apply_resolution"),
     ]),
-    "Code check": ("Deterministic rules compare the specification with what the connected solver can run.", "project.lbracket:assess_spec", [
-        ("Each rule raises a decision, data or unsupported item, tagged with its rule id.", "project/lbracket.py#def add(key, field, description"),
-        (f"Decisions get fixed question templates; at most {MAX_QUESTIONS} questions per round.", "project/lbracket.py#\"assess.cap_questions_4\""),
-        ("The solver configuration is built only when nothing blocks.", "project/lbracket.py#config = LBracket2DConfig.from_dict(config_values)"),
+    "Code check": ("Deterministic rules compare the specification with what the connected solver can run.", "project.formulation.validation:assess_spec", [
+        ("Each rule raises a decision, data or unsupported item, tagged with its rule id.", "project/formulation/validation.py#def add(key, field, description"),
+        (f"Decisions get fixed question templates; at most {MAX_QUESTIONS} questions per round.", "project/formulation/validation.py#\"assess.cap_questions_4\""),
+        ("The solver configuration is built only when nothing blocks.", "project/formulation/validation.py#config = Structural2DConfig.from_dict(config_values)"),
     ]),
-    "Reviewer": ("A model looks for engineering decisions the code check cannot see.", "project.ai:review_problem", [
-        ("Prompt parts: Review rules and Issue kinds (hover the chips).", "project/prompts.py#\"review\": ((\"Review rules\""),
-        ("Sees the code's issues and how many question slots are free.", "project.workflow:_code_check"),
-        ("Cannot mark anything unsupported; its items are merged, not trusted.", "project/prompts.py#Do not use \"unsupported\""),
+    "Reviewer": ("A model looks for engineering decisions the code check cannot see.", "project.agents.client:review_problem", [
+        ("Prompt parts: Review rules and Issue kinds (hover the chips).", "project/agents/prompts.py#\"review\": ((\"Review rules\""),
+        ("Sees the code's issues and how many question slots are free.", "project.formulation.workflow:_code_check"),
+        ("Cannot mark anything unsupported; its items are merged, not trusted.", "project/agents/prompts.py#Do not use \"unsupported\""),
     ]),
-    "Merge": ("Code combines the code check and the reviewer into one review.", "project.lbracket:combine_review", [
-        ("Code issues always survive; reviewer items with code keys are dropped.", "project/lbracket.py#\"merge.drop_solver_prefix\""),
-        ("A named material's missing constants become data, not decisions.", "project/lbracket.py#\"merge.relabel_material_data\""),
-        ("Reviewer questions need a blocking decision and a free slot (max 4).", "project/lbracket.py#\"merge.q_requires_decision_link\""),
+    "Merge": ("Code combines the code check and the reviewer into one review.", "project.formulation.validation:combine_review", [
+        ("Code issues always survive; reviewer items with code keys are dropped.", "project/formulation/validation.py#\"merge.drop_solver_prefix\""),
+        ("A named material's missing constants become data, not decisions.", "project/formulation/validation.py#\"merge.relabel_material_data\""),
+        ("Reviewer questions need a blocking decision and a free slot (max 4).", "project/formulation/validation.py#\"merge.q_requires_decision_link\""),
     ]),
-    "Review": ("The blocking items after the merge.", "project.ui.api:precheck", [
-        ("Blockers are grouped as decisions, missing data or unsupported.", "project.ui.api:precheck"),
-        ("Non-blocking observations are hidden from the engineer.", "project/ui/api.py#\"ui.blocking_only\""),
+    "Review": ("The blocking items after the merge.", "project.services.formulations:precheck", [
+        ("Blockers are grouped as decisions, missing data or unsupported.", "project.services.formulations:precheck"),
+        ("Non-blocking observations are hidden from the engineer.", "project/services/formulations.py#\"ui.blocking_only\""),
     ]),
-    "Ready to try?": ("Can the connected solver run this exact specification?", "project.workflow:ready_to_try", [
-        ("YES only when no blocking item remains and the solver configuration builds.", "project.workflow:ready_to_try"),
-        ("NO: the open questions go to the engineer.", "project/ui/api.py#\"ui.questions_needs_input_only\""),
+    "Ready to try?": ("Can the connected solver run this exact specification?", "project.formulation.workflow:ready_to_try", [
+        ("YES only when no blocking item remains and the solver configuration builds.", "project.formulation.workflow:ready_to_try"),
+        ("NO: the open questions go to the engineer.", "project/services/formulations.py#\"ui.questions_needs_input_only\""),
     ]),
-    "Questions shown": ("What the engineer is asked this round.", "project.ui.api:_record_present", [
-        ("Code-check questions come first, then reviewer questions.", "project/lbracket.py#questions = list(assessment.questions)"),
-        ("No model call happens here; this is the merge's output.", "project.ui.api:_record_present"),
-        ("Example answers are illustrations only and are never applied by themselves.", "project/prompts.py#example_answer texts are illustrations"),
+    "Questions shown": ("What the engineer is asked this round.", "project.services.formulations:_record_present", [
+        ("Code-check questions come first, then reviewer questions.", "project/formulation/validation.py#questions = list(assessment.questions)"),
+        ("No model call happens here; this is the merge's output.", "project.services.formulations:_record_present"),
+        ("Example answers are illustrations only and are never applied by themselves.", "project/agents/prompts.py#example_answer texts are illustrations"),
     ]),
-    "Engineer answers": ("The engineer's answers, recorded verbatim.", "project.ui.api:answer", [
-        ("Notes whether an example answer or an 'Other' choice was used.", "project.ui.api:_record_answers"),
+    "Engineer answers": ("The engineer's answers, recorded verbatim.", "project.services.formulations:answer", [
+        ("Notes whether an example answer or an 'Other' choice was used.", "project.services.formulations:_record_answers"),
     ]),
-    "Resolve answers": ("A model turns the answers into edits to the specification.", "project.ai:resolve_answers", [
-        ("Prompt parts: Resolve rules and the Solver contract (hover the chips).", "project/prompts.py#\"resolve\": ((\"Resolve rules\""),
-        ("Edits are proposals: paths and values that code checks next.", "project/prompts.py#proposal; code applies and checks it"),
+    "Resolve answers": ("A model turns the answers into edits to the specification.", "project.agents.client:resolve_answers", [
+        ("Prompt parts: Resolve rules and the Solver contract (hover the chips).", "project/agents/prompts.py#\"resolve\": ((\"Resolve rules\""),
+        ("Edits are proposals: paths and values that code checks next.", "project/agents/prompts.py#proposal; code applies and checks it"),
     ]),
-    "Edits valid?": ("Code applies the edits all or nothing and revalidates the specification.", "project.workflow:apply_resolution", [
-        ("Paths must exist; new keys only in geometry parameters and material properties.", "project.workflow:_apply"),
-        ("YES: a new specification version. NO: the edits are rejected and kept for review.", "project/workflow.py#trace.applied(session.spec, resolution, None, error)"),
+    "Edits valid?": ("Code applies the edits all or nothing and revalidates the specification.", "project.formulation.workflow:apply_resolution", [
+        ("Paths must exist; new keys only in geometry parameters and material properties.", "project.formulation.workflow:_apply"),
+        ("YES: a new specification version. NO: the edits are rejected and kept for review.", "project/formulation/workflow.py#trace.applied(session.spec, resolution, None, error)"),
     ]),
-    "Edits rejected": ("The proposed edits could not be applied.", "project/workflow.py#trace.applied(session.spec, resolution, None, error)", [
-        ("The engineer's answers are kept; retry asks the model again.", "project/workflow.py#\"pending_answers\": dict(answers)"),
+    "Edits rejected": ("The proposed edits could not be applied.", "project/formulation/workflow.py#trace.applied(session.spec, resolution, None, error)", [
+        ("The engineer's answers are kept; retry asks the model again.", "project/formulation/workflow.py#\"pending_answers\": dict(answers)"),
     ]),
-    "Load benchmark": ("A documented benchmark specification; no model call.", "project.lbracket:reference_spec", [
-        ("Every input is stated in the benchmark.", "project.solver.lbracket2d.config:reference_config"),
+    "Load benchmark": ("A documented benchmark specification; no model call.", "project.formulation.validation:reference_spec", [
+        ("Every input is stated in the benchmark.", "project.solver.structural2d.config:reference_config"),
     ]),
-    "Approval": ("The engineer approves the exact plan.", "project.ui.api:approve", [
-        ("The plan hash covers the specification, block config, solver inputs and budget.", "project.ui.api:plan_entry"),
-        ("Changing anything afterwards needs a new approval.", "project/ui/run_api.py#changed after it was shown"),
+    "Approval": ("The engineer approves the exact plan.", "project.services.runs:approve", [
+        ("The plan hash covers the specification, block config, solver inputs and budget.", "project.services.runs:plan_entry"),
+        ("Changing anything afterwards needs a new approval.", "project/services/runs.py#changed after it was shown"),
     ]),
-    "Approval record": ("The stored record of what was approved.", "project/ui/run_api.py#\"approver\": approver, \"approved_at\": storage.utc_now()", [
-        ("Specification, block config, solver inputs, budget and plan hash.", "project/ui/run_api.py#\"plan\": {\"spec\": e.spec"),
+    "Approval record": ("The stored record of what was approved.", "project/services/runs.py#\"approver\": approver, \"approved_at\": storage.utc_now()", [
+        ("Specification, block config, solver inputs, budget and plan hash.", "project/services/runs.py#\"plan\": {\"spec\": e.spec"),
     ]),
-    "Run": ("The solver runs the approved plan.", "project.execution:_worker", [
-        ("2D plane-stress level-set optimization (DOLFINx + ParaLeSTO), ported from mfrto.", "project.solver.lbracket2d.main:run"),
-        ("The worker re-checks the approval before starting the solver.", "project/execution.py#raise _ApprovalMismatch()"),
-        ("Reaching the iteration budget does not establish convergence.", "project/solver/lbracket2d/main.py#\"convergence\": \"not assessed\""),
+    "Run": ("The solver runs the approved plan.", "project.services.execution:_worker", [
+        ("2D plane-stress level-set optimization (DOLFINx + ParaLeSTO), ported from mfrto.", "project.solver.structural2d.main:run"),
+        ("The worker re-checks the approval before starting the solver.", "project/services/execution.py#raise _ApprovalMismatch()"),
+        ("Reaching the iteration budget does not establish convergence.", "project/solver/structural2d/main.py#\"convergence\": \"not assessed\""),
     ]),
-    "ParaView render": ("ParaView renders the run's element densities as part of the run.", "project.execution:_render_paraview", [
-        ("Reads states/density.xdmf as cell data: one value per element.", "project/solver/lbracket2d/render_paraview.py#Xdmf3ReaderS(FileName"),
-        ("Draws one cube per element with material; no interpolation or smoothing.", "project/solver/lbracket2d/render_paraview.py#cubes = Glyph(Input=centers"),
-        ("Frames every 50 iterations and the final design, saved under paraview/.", "project/solver/lbracket2d/render_paraview.py#range(50, last, 50)"),
+    "ParaView render": ("ParaView renders the run's element densities as part of the run.", "project.services.execution:_render_paraview", [
+        ("Reads states/density.xdmf as cell data: one value per element.", "project/solver/structural2d/render_paraview.py#Xdmf3ReaderS(FileName"),
+        ("Draws one cube per element with material; no interpolation or smoothing.", "project/solver/structural2d/render_paraview.py#cubes = Glyph(Input=centers"),
+        ("Frames every 50 iterations and the final design, saved under paraview/.", "project/solver/structural2d/render_paraview.py#range(50, last, 50)"),
     ]),
-    "Results": ("What the run produced.", "project/solver/lbracket2d/main.py#\"last_evaluated_design\": last_metrics", [
-        ("Final volume fraction, compliance and stress p-norm.", "project/solver/lbracket2d/main.py#last_metrics = {\"iteration\""),
-        ("The final design is viewable in 3D on the formulation page.", "project.ui.api:run_info"),
+    "Results": ("What the run produced.", "project/solver/structural2d/main.py#\"last_evaluated_design\": last_metrics", [
+        ("Final volume fraction, compliance and stress p-norm.", "project/solver/structural2d/main.py#last_metrics = {\"iteration\""),
+        ("The final design is viewable in 3D on the formulation page.", "project.services.runs:run_info"),
     ]),
 }
 
@@ -176,9 +179,9 @@ def _about(label: str) -> dict | None:
     key = next((k for k in ABOUT if label == k or label.startswith(k)), None)
     if key is None and label.startswith("Failed"):
         return {"text": "A step failed. The reason is recorded with a controlled error code.",
-                "cite": citations.cite("project.workflow:_failed"),
-                "points": [{"text": "Nothing was sent to the solver.", "cite": citations.cite("project.workflow:ready_to_try")},
-                           {"text": "The engineer can retry the failed step.", "cite": citations.cite("project.workflow:retry_failure")}]}
+                "cite": citations.cite("project.formulation.workflow:_failed"),
+                "points": [{"text": "Nothing was sent to the solver.", "cite": citations.cite("project.formulation.workflow:ready_to_try")},
+                           {"text": "The engineer can retry the failed step.", "cite": citations.cite("project.formulation.workflow:retry_failure")}]}
     if key is None:
         return None
     text, anchor, points = ABOUT[key]
@@ -314,7 +317,7 @@ def flow(fid: str) -> dict:
             link(prev, f, "error", dashed=True)
             prev = f
     if formulation.approval_id and ready:
-        record = api.get_approval(formulation.approval_id)
+        record = run_api.get_approval(formulation.approval_id)
         entry = next((e for e in record.entries if e.fid == fid), None) if record else None
         _, row = placed[ready]
         a = add("approval", "process", "Approval", 9, row, "engineer",
@@ -325,7 +328,7 @@ def flow(fid: str) -> dict:
                  "block_config": entry.block_config if entry else None,
                  "solver_inputs": entry.solver_inputs if entry else None, "budget": entry.budget if entry else None})
         link(a, f)
-        info = api.run_info(fid)
+        info = run_api.run_info(fid)
         if info is not None and info["pending"]:
             info = None   # that run belongs to an earlier approval
         if info is None:

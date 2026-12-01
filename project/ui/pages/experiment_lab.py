@@ -19,9 +19,9 @@ sys.path.insert(0, str(ROOT))
 from project.experiments import benchmark as bench
 from project.experiments import matrix
 from project.storage import read_json_record as read, utc_now as stamp
-from project import trace
+from project.evidence import trace
 from project.ui import routes
-from project.solver.lbracket2d.config import CASE_DESCRIPTIONS
+from project.solver.structural2d.config import CASE_DESCRIPTIONS
 
 TEST_CASES = list(CASE_DESCRIPTIONS) + list(bench.NEGATIVE)
 

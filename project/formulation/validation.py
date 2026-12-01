@@ -8,9 +8,9 @@ from dataclasses import dataclass, field, fields
 import math
 import sys
 
-from project import trace
-from project.models import CODE_KEY_PREFIX, Issue, ProblemSpec, Question, Review, Value
-from project.solver.lbracket2d.config import LBracket2DConfig, reference_config
+from project.evidence import trace
+from project.formulation.models import CODE_KEY_PREFIX, Issue, ProblemSpec, Question, Review, Value
+from project.solver.structural2d.config import Structural2DConfig, reference_config
 
 
 TEMPLATE = "lbracket2d_five_holes"
@@ -33,7 +33,7 @@ VOLUME_ONLY, PNORM_LIMIT = "volume_only", "pnorm_limit"   # optimization.stress_
 REGIONS = {SUPPORT_REGION: "support", LOAD_REGION: "load", "initial_holes": "initial_void",
            "corner_cut": "passive_void", DOMAIN: "design"}
 # The stress norm's exponent. The spec carries no p, so the solver's default applies.
-P_NORM = next(f.default for f in fields(LBracket2DConfig) if f.name == "p_norm")
+P_NORM = next(f.default for f in fields(Structural2DConfig) if f.name == "p_norm")
 # Factors to SI for the units the check accepts (keys lower-case); drawing.py converts with them too.
 LENGTH_TO_M = {"m": 1., "mm": .001, "cm": .01, "in": .0254, "inch": .0254, "inches": .0254}
 STRESS_TO_PA = {"pa": 1., "kpa": 1e3, "mpa": 1e6, "gpa": 1e9, "psi": 6894.757293168}
@@ -94,7 +94,7 @@ def _volume_example(limit: Value | None) -> str:
 
 @dataclass
 class SpecAssessment:
-    config: LBracket2DConfig | None
+    config: Structural2DConfig | None
     issues: list[Issue]
     questions: list[Question]
     # For the trace only: what each rule created and what became of it. Never read by checks.
@@ -145,7 +145,7 @@ def assess_spec(spec: ProblemSpec) -> SpecAssessment:
     index: dict[int, int] = {}
 
     def add(key, field, description, *, kind="decision", question=None, example=None):
-        rule = f"assess.{key}@lbracket.py:{sys._getframe(1).f_lineno}"
+        rule = f"assess.{key}@formulation/validation.py:{sys._getframe(1).f_lineno}"
         key = CODE_KEY_PREFIX + key
         issues.append(Issue(key=key, field=field, description=description, kind=kind))
         index[id(issues[-1])] = len(events)
@@ -453,7 +453,7 @@ def assess_spec(spec: ProblemSpec) -> SpecAssessment:
     config = None
     if not issues:
         try:
-            config = LBracket2DConfig.from_dict(config_values)
+            config = Structural2DConfig.from_dict(config_values)
         except (TypeError, ValueError) as error:
             add("config", "geometry", "Solver configuration is invalid: " + str(error), kind="data")
     for question in questions[MAX_QUESTIONS:]:
@@ -549,7 +549,7 @@ def _is_zero_displacement(value: Value | None, components: list[str]) -> bool:
 
 
 def assess_rectangle(spec: ProblemSpec) -> SpecAssessment:
-    from project.solver.lbracket2d.config import LBracket2DConfig
+    from project.solver.structural2d.config import Structural2DConfig
     issues: list[Issue] = []
     questions: list[Question] = []
     cfg = {"domain_kind": "rectangle", "cut_length_m": 0.0, "nelx": 60}
@@ -749,7 +749,7 @@ def assess_rectangle(spec: ProblemSpec) -> SpecAssessment:
     if issues:
         return SpecAssessment(config=None, issues=issues, questions=questions[:MAX_QUESTIONS])
     try:
-        return SpecAssessment(config=LBracket2DConfig.from_dict(cfg), issues=[], questions=[])
+        return SpecAssessment(config=Structural2DConfig.from_dict(cfg), issues=[], questions=[])
     except (ValueError, TypeError) as e:
         reject("config", "Solver configuration rejected: " + str(e), "data")
         return SpecAssessment(config=None, issues=issues, questions=questions[:MAX_QUESTIONS])

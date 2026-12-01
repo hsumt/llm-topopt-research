@@ -6,8 +6,9 @@ from __future__ import annotations
 import streamlit as st
 
 from project.services import explainer_core as core
-from project import trace
-from project.ui import api, routes
+from project.evidence import trace
+from project.services import formulations as api
+from project.ui import routes
 
 st.title("ATO · Explain decisions")
 st.caption(
@@ -459,7 +460,7 @@ if form.state not in {
     )
 
 else:
-    from project import ai
+    from project.agents import client as ai
 
     if (
         source_model

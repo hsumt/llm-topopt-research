@@ -1,11 +1,11 @@
-"""Validated SI input contract for the 2-D plane-stress L-bracket; importing it requires no FEM packages."""
+"""Validated SI input contract for the 2-D plane-stress structural solver; importing it requires no FEM packages."""
 
 from dataclasses import asdict, dataclass, fields, replace
 import math
 
 
 @dataclass(frozen=True)
-class LBracket2DConfig:
+class Structural2DConfig:
     lx_m: float
     ly_m: float
     thickness_m: float
@@ -258,7 +258,7 @@ class LBracket2DConfig:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict) -> "LBracket2DConfig":
+    def from_dict(cls, data: dict) -> "Structural2DConfig":
         if not isinstance(data, dict):
             raise ValueError("Solver configuration must be a JSON object")
         unexpected = set(data) - {field.name for field in fields(cls)}
@@ -270,9 +270,9 @@ class LBracket2DConfig:
             raise ValueError(f"Invalid or missing solver inputs: {error}") from error
 
 
-def reference_config() -> LBracket2DConfig:
+def reference_config() -> Structural2DConfig:
     """mfrto simplified_2D_holes inputs, only for an explicitly selected benchmark (vf 0.75 run of 2 Oct)."""
-    return LBracket2DConfig(
+    return Structural2DConfig(
         lx_m=.1, ly_m=.1, thickness_m=.012, cut_length_m=.06,
         load_patch_m=.004, hole_radius_m=.01,
         hole_centers_m=((.02, .02), (.02, .05), (.02, .08), (.05, .02), (.08, .02)),
@@ -304,13 +304,13 @@ def _rank3(rows):
     return len(basis)
 
 
-def reference_cases() -> dict[str, LBracket2DConfig]:
+def reference_cases() -> dict[str, Structural2DConfig]:
     lbracket = reference_config()
     base = dict(thickness_m=.01, cut_length_m=0., youngs_modulus_pa=200e9,
                 poisson_ratio=.3, force_n=(0.,-1000.), stress_limit_pa=None,
                 p_norm=6., rho_min=1e-6, move_limit=.1, perturbation=.15,
                 domain_kind="rectangle")
-    cantilever = LBracket2DConfig(
+    cantilever = Structural2DConfig(
         lx_m=.12, ly_m=.06, nelx=60, load_patch_m=.008,
         hole_radius_m=.006,
         hole_centers_m=((.024,.015),(.024,.045),(.048,.03),
@@ -319,7 +319,7 @@ def reference_cases() -> dict[str, LBracket2DConfig]:
         edge_supports_m=(("left",0.,.06,("x","y")),),
         traction_edge="right", traction_interval_m=(.026,.034),
         **base)
-    half_mbb = LBracket2DConfig(
+    half_mbb = Structural2DConfig(
         lx_m=.18, ly_m=.06, nelx=60, load_patch_m=.009,
         hole_radius_m=.008,
         hole_centers_m=((.03,.02),(.06,.04),(.09,.02),(.12,.04),(.15,.02)),
@@ -347,7 +347,7 @@ def reference_cases() -> dict[str, LBracket2DConfig]:
     }
 
 
-def case_config(case_id: str) -> LBracket2DConfig:
+def case_config(case_id: str) -> Structural2DConfig:
     try:
         return reference_cases()[case_id]
     except KeyError:
@@ -370,10 +370,10 @@ CASE_DESCRIPTIONS = {
 
 def case_spec(case_id: str):
     """ProblemSpec for UI approval, without AI calls or parser-inferred defaults."""
-    from project.models import ProblemSpec
+    from project.formulation.models import ProblemSpec
     if case_id.startswith("lbracket2d_") or case_id == "simplified_2D_holes":
-        from project.lbracket import reference_spec
-        from project.models import BoundaryCondition, Value
+        from project.formulation.validation import reference_spec
+        from project.formulation.models import BoundaryCondition, Value
         spec=reference_spec()
         if case_id != "simplified_2D_holes":
             c=case_config(case_id)

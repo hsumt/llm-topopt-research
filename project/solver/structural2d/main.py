@@ -1,8 +1,8 @@
-"""2-D plane-stress L-bracket: level-set minimum compliance with a volume constraint and an
+"""2-D plane-stress structural topology optimization: level-set minimum compliance with a volume constraint and an
 optional p-norm stress constraint (DOLFINx + PyParaLeSTO; FEA over MPI, level set on rank 0).
 
 Entry points: run(config, output, max_iterations), and
-    python -m project.solver.lbracket2d.main --config <json> --output <dir> --max-iterations <n>
+    python -m project.solver.structural2d.main --config <json> --output <dir> --max-iterations <n>
 
 Ported from mfrto/p_norm_stress_constraint/lbracket/simplified_2D_holes (see PROVENANCE.md).
 
@@ -14,7 +14,7 @@ import argparse
 import json
 import time
 
-from .config import LBracket2DConfig
+from .config import Structural2DConfig
 from .levelset import build_level_set
 from .supports import build_supports, build_traction
 
@@ -23,7 +23,7 @@ from .supports import build_supports, build_traction
 OPT_ALGORITHMS = {0: "Newton-Raphson", 1: "MMA via NLopt", 2: "simplex method"}
 
 
-def run(config: LBracket2DConfig, output: Path, max_iterations: int) -> dict:
+def run(config: Structural2DConfig, output: Path, max_iterations: int) -> dict:
     if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
         raise ValueError("max_iterations must be a positive integer")
     output = Path(output)
@@ -507,7 +507,7 @@ def main(argv=None) -> int:
             from .config import case_config
             config = case_config(args.case)
         else:
-            config = LBracket2DConfig.from_dict(json.loads(args.config.read_text()))
+            config = Structural2DConfig.from_dict(json.loads(args.config.read_text()))
     except (ValueError, OSError) as error:
         parser.error(str(error))
     try:

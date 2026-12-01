@@ -27,7 +27,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from project.models import CODE_KEY_PREFIX
+from project.formulation.models import CODE_KEY_PREFIX
 
 VERSION = 1
 TEXT_LIMIT = 300                  # characters per text field on an item
@@ -39,7 +39,7 @@ _KEY = re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}")              # redaction: errs t
 _KEY_START = re.compile(r"(?<![A-Za-z0-9])sk-ant", re.IGNORECASE)   # intake: any key-like start
 _TEXT_FIELDS = ("text", "why", "example_answer")
 _OMITTED = ("output_schema", "output_spec_schema", "prior_rounds")   # rebuilt from the source version and revisions
-_SOURCES = ("lbracket.py", "prompts.py", "models.py", "spec_normalization.py")
+_SOURCES = ("formulation/validation.py", "agents/prompts.py", "formulation/models.py", "formulation/normalization.py")
 MODEL_STEPS = {"parse": "parse", "critic": "review", "resolve": "resolve"}   # trace step -> ai.py call step
 
 _log = logging.getLogger(__name__)
@@ -57,7 +57,7 @@ def source_version() -> str:
     if _version is None:
         digest = hashlib.sha256()
         for name in _SOURCES:
-            digest.update((Path(__file__).parent / name).read_bytes())
+            digest.update((Path(__file__).resolve().parents[1] / name).read_bytes())
         _version = "src@" + digest.hexdigest()[:12]
     return _version
 

@@ -49,7 +49,7 @@ def prompt_for(case):
             "deformation, elastoplastic material response, and frictional "
             "contact. Do not substitute a 2D linear-elastic model."
         )
-    from project.solver.lbracket2d.config import case_config
+    from project.solver.structural2d.config import case_config
     c = case_config(case)
     mm = lambda v: f"{v*1000:g}"
     shape = (f"rectangle {mm(c.lx_m)} by {mm(c.ly_m)} mm" if c.domain_kind == "rectangle"
@@ -88,7 +88,7 @@ def same(a,b):
 
 def session_metrics(session, fallback_failure=""):
     """Common first-pass metrics; retain the caller's record schema."""
-    from project.workflow import ready_to_try
+    from project.formulation.workflow import ready_to_try
 
     return dict(
         parsed=bool(session.parse_completed),
@@ -103,8 +103,8 @@ def session_metrics(session, fallback_failure=""):
 
 def score_case(session, case, metrics):
     """Shared legacy benchmark scoring, not full configuration validation."""
-    from project.lbracket import assess_spec
-    from project.solver.lbracket2d.config import case_config
+    from project.formulation.validation import assess_spec
+    from project.solver.structural2d.config import case_config
 
     assessment = assess_spec(session.spec) if session.parse_completed else None
     blockers = (
@@ -134,8 +134,8 @@ def score_case(session, case, metrics):
 
 
 def run_trial(case, repeat, root):
-    from project import ai
-    from project.workflow import start_session
+    from project.agents import client as ai
+    from project.formulation.workflow import start_session
     folder = root / f"{case}_r{repeat}"
     folder.mkdir()
     ai.CACHE_DIR = folder / "empty_cache"  # disables LOCAL request-cache reuse
@@ -188,12 +188,12 @@ def main():
         ap.error("Pricing rates cannot be negative")
     from dotenv import load_dotenv
     load_dotenv()
-    os.environ["FORMULATION_PROVIDER"] = "azure"  # BEFORE import project.ai/workflow
+    os.environ["FORMULATION_PROVIDER"] = "azure"  # BEFORE import project.agents.client/workflow
     deployment = args.model or os.getenv("AZURE_OPENAI_DEPLOYMENT") or os.getenv("FORMULATION_MODEL")
     if not deployment or not os.getenv("AZURE_OPENAI_API_KEY") or not os.getenv("AZURE_OPENAI_ENDPOINT"):
         ap.error("Azure endpoint, key, or deployment not configured")
     os.environ["FORMULATION_MODEL"] = deployment
-    from project import ai
+    from project.agents import client as ai
     if ai.PROVIDER!="azure" or ai.MODEL!=deployment:
         ap.error("Azure runtime selection mismatch")
     root = Path("artifacts/meeting_benchmarks") / (datetime.now().strftime("%Y%m%d_%H%M%S_")+uuid4().hex[:5])

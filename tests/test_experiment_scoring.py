@@ -8,9 +8,10 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from project.experiments import benchmark as bench, model_matrix_worker as worker, numerical_queue as queue
-from project import ai, storage
+from project import storage
+from project.agents import client as ai
 from project.services import explainer_core
-from project.solver.lbracket2d.config import case_config
+from project.solver.structural2d.config import case_config
 
 
 class TestExperimentScoring(TestCase):
@@ -26,9 +27,9 @@ class TestExperimentScoring(TestCase):
         assessment = NS(config=config, issues=[issue] if blocked else [])
         form = NS(fid="test", state="ready" if ready else "needs_input", error=None, session=session)
         with TemporaryDirectory() as tmp, patch.object(ai, "CACHE_DIR", Path(tmp)), \
-                patch("project.workflow.start_session", return_value=session), \
-                patch("project.workflow.ready_to_try", return_value=ready), \
-                patch("project.lbracket.assess_spec", return_value=assessment):
+                patch("project.formulation.workflow.start_session", return_value=session), \
+                patch("project.formulation.workflow.ready_to_try", return_value=ready), \
+                patch("project.formulation.validation.assess_spec", return_value=assessment):
             cli = bench.run_trial(case, 1, Path(tmp))
             matrix = worker.measure(form, case, 1.0)
             self.assertEqual(json.loads((Path(tmp) / f"{case}_r1/metrics.json").read_text()), cli)

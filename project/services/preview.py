@@ -4,8 +4,8 @@ import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.patches import Circle, Polygon
 
-from project import lbracket
-from project.models import ProblemSpec
+from project.formulation import validation
+from project.formulation.models import ProblemSpec
 
 
 def problem_graph(spec: ProblemSpec) -> str:
@@ -80,9 +80,9 @@ def geometry_preview(spec: ProblemSpec) -> Figure | None:
     if spec.geometry is None:
         return None
 
-    if spec.geometry.template == lbracket.TEMPLATE:
+    if spec.geometry.template == validation.TEMPLATE:
         return _lbracket_preview(spec)
-    if spec.geometry.template == lbracket.RECT_TEMPLATE:
+    if spec.geometry.template == validation.RECT_TEMPLATE:
         return _rectangle_preview(spec)
 
     parameters = spec.geometry.parameters
@@ -135,7 +135,7 @@ def geometry_preview(spec: ProblemSpec) -> Figure | None:
 
 def _mm_per(unit: str | None) -> float | None:
     """Millimetres per unit, for the length units the code check accepts."""
-    factor = lbracket.LENGTH_TO_M.get((unit or "").strip().lower())
+    factor = validation.LENGTH_TO_M.get((unit or "").strip().lower())
     return None if factor is None else factor * 1000
 
 
@@ -155,9 +155,9 @@ def _length_mm(parameters, name: str) -> float | None:
 
 def _force_vector(load) -> tuple[float, float] | None:
     """Draw only loads whose location, units and direction are explicit."""
-    if load.location != lbracket.LOAD_REGION or load.kind != lbracket.LOAD_KIND or load.magnitude is None:
+    if load.location != validation.LOAD_REGION or load.kind != validation.LOAD_KIND or load.magnitude is None:
         return None
-    factor = lbracket.FORCE_TO_N.get((load.magnitude.unit or "").strip().lower())
+    factor = validation.FORCE_TO_N.get((load.magnitude.unit or "").strip().lower())
     if factor is None:
         return None
     raw = load.magnitude.value
@@ -167,7 +167,7 @@ def _force_vector(load) -> tuple[float, float] | None:
                 return None
             vector = tuple(float(v) * factor for v in raw)
         else:
-            direction = lbracket.FORCE_DIRECTIONS.get(load.direction)
+            direction = validation.FORCE_DIRECTIONS.get(load.direction)
             if direction is None or isinstance(raw, bool) or float(raw) <= 0:
                 return None
             vector = tuple(float(raw) * factor * value for value in direction)
@@ -201,7 +201,7 @@ def _lbracket_preview(spec: ProblemSpec) -> Figure | None:
     centers = parameters.get("hole_centers")
     if centers is not None and radius is not None:
         factor = _mm_per(centers.unit)
-        initial = geometry.hole_role == lbracket.HOLE_ROLE
+        initial = geometry.hole_role == validation.HOLE_ROLE
         hole_label = "Initial holes (may change)" if initial else "Specified holes"
         if factor is not None and isinstance(centers.value, (list, tuple)):
             labeled = False
@@ -226,9 +226,9 @@ def _lbracket_preview(spec: ProblemSpec) -> Figure | None:
     # visualized as a whole-edge clamp.
     shown_support_labels = set()
     for bc in spec.boundary_conditions:
-        if (bc.location != lbracket.SUPPORT_REGION
+        if (bc.location != validation.SUPPORT_REGION
                 or (bc.kind or "").strip().lower().replace("-", "_") not in
-                {lbracket.SUPPORT_KIND, "fixed", "zero_displacement"}
+                {validation.SUPPORT_KIND, "fixed", "zero_displacement"}
                 or bc.value is not None and bc.value.value != 0):
             continue
         components = set(bc.components)

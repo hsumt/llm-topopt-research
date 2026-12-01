@@ -24,11 +24,12 @@ def main():
     ap.add_argument('--manual-root',type=Path,default=Path('artifacts/tuesday'))
     ap.add_argument('--timeout',type=int,default=600)
     args=ap.parse_args()
-    from project.ui import api,run_api
-    from project import execution
-    from project.solver.lbracket2d.config import case_config
+    from project.services import formulations as api
+    from project.services import runs as run_api
+    from project.services import execution
+    from project.solver.structural2d.config import case_config
     from project.experiments.metrics import same_config, relative_difference, density_errors
-    from project.workflow import ready_to_try
+    from project.formulation.workflow import ready_to_try
     import numpy as np
     root=Path('artifacts/tuesday')/('paired_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'_'+uuid.uuid4().hex[:6])
     plans=[]

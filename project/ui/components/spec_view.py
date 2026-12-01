@@ -3,7 +3,7 @@ import re
 
 import streamlit as st
 
-from project.ui.api import UNPARSED_NAME
+from project.services.formulations import UNPARSED_NAME
 
 _MARKDOWN = re.compile(r"([\\`*_\[\]<>#$~|])")
 _RELATIONS = {"<=": "≤", ">=": "≥", "=": "="}

@@ -39,7 +39,7 @@ def eligible(job: dict, result: dict) -> tuple[bool, str]:
     if case in bench.NEGATIVE:
         return False, "Rejection benchmark must not execute"
 
-    from project.solver.lbracket2d.config import CASE_DESCRIPTIONS
+    from project.solver.structural2d.config import CASE_DESCRIPTIONS
 
     if case not in CASE_DESCRIPTIONS:
         return False, "Unknown numerical benchmark"
@@ -139,9 +139,10 @@ def execute_one(folder: Path, batch: dict):
     run_dir = None
 
     try:
-        from project.solver.lbracket2d.config import case_config
-        from project.ui import api, run_api
-        from project import execution
+        from project.solver.structural2d.config import case_config
+        from project.services import formulations as api
+        from project.services import runs as run_api
+        from project.services import execution
 
         fid = result["fid"]
         form = api.get(fid)

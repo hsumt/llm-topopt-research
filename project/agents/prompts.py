@@ -2,7 +2,7 @@
 
 Each step's prompt is its parts joined in order (PARTS); the UI shows them part by part.
 In the solver contract, every name the code check accepts is interpolated from the
-lbracket.py constants that lbracket.assess_spec tests against, so the prompt and the check
+formulation/validation.py constants that validation.assess_spec tests against, so the prompt and the check
 cannot drift apart. Only the schema's fixed choices (physical_dimension 2, sense "minimize",
 relation "<="), the property names E and nu, and the hole role "preserved_void" (named so the
 model can record it; the check rejects it) are written out. The contract goes to parse
@@ -11,8 +11,8 @@ the solver cannot implement.
 """
 import json
 
-from project import lbracket
-from project.models import CODE_KEY_PREFIX
+from project.formulation import validation
+from project.formulation.models import CODE_KEY_PREFIX
 
 PARSE_RULES = """
 You turn an engineer's request into a structured engineering problem.
@@ -153,25 +153,25 @@ Rules:
 
 def solver_contract() -> str:
     """The connected solver's vocabulary, generated from the code that checks it."""
-    regions = "; ".join(f"{name} = {role}" for name, role in lbracket.REGIONS.items())
-    signed = [f'"{name}"' for name in lbracket.FORCE_DIRECTIONS if name[0] in "+-"]
+    regions = "; ".join(f"{name} = {role}" for name, role in validation.REGIONS.items())
+    signed = [f'"{name}"' for name in validation.FORCE_DIRECTIONS if name[0] in "+-"]
     directions = ", ".join(signed[:-1]) + " or " + signed[-1]
-    components = json.dumps(list(lbracket.SUPPORT_COMPONENTS))
+    components = json.dumps(list(validation.SUPPORT_COMPONENTS))
     return f"""
 Solver contract. The connected solver handles one 2D plane-stress L-bracket plate family. Use these
 exact names when the engineer's words mean them. A requirement with another
 meaning keeps its own words; never relabel it as the nearest supported one. The
 code reports what the solver cannot implement.
 
-- Shape: geometry.template = "{lbracket.TEMPLATE}" only for an equal-arm L with an
-  upper-right square cut and {lbracket.HOLES} through-thickness initial holes;
+- Shape: geometry.template = "{validation.TEMPLATE}" only for an equal-arm L with an
+  upper-right square cut and {validation.HOLES} through-thickness initial holes;
   geometry.physical_dimension = 2 (a flat plate analysed in plane stress; thickness
   is the uniform plate thickness). Coordinates: x right, y up, origin at the
   lower-left corner.
-- Holes: geometry.hole_role = "{lbracket.HOLE_ROLE}" when the holes may move, merge or
+- Holes: geometry.hole_role = "{validation.HOLE_ROLE}" when the holes may move, merge or
   close; "preserved_void" when they must stay.
-- Geometry parameters, each a Value with a length unit: {", ".join(lbracket.GEOMETRY_ORDER)}.
-  hole_centers is {lbracket.HOLES} [x, y] pairs in one length unit. load_patch is
+- Geometry parameters, each a Value with a length unit: {", ".join(validation.GEOMETRY_ORDER)}.
+  hole_centers is {validation.HOLES} [x, y] pairs in one length unit. load_patch is
   one SCALAR height of the loaded band at the upper end of the horizontal-arm
   tip edge, through the full thickness. For y=36..40 mm, store load_patch as
   {{"value": 4, "unit": "mm"}}, NEVER as [36, 40]. A governing
@@ -179,14 +179,14 @@ code reports what the solver cannot implement.
   geometry.authoritative_source.
 - Regions (name = role): {regions}. Use these names for these meanings and no
   other names for them.
-- Physics: family "{lbracket.FAMILY}"; regime "{lbracket.REGIME}" only when static
-  small-strain linear elasticity is stated; representation "{lbracket.REPRESENTATION}" only
+- Physics: family "{validation.FAMILY}"; regime "{validation.REGIME}" only when static
+  small-strain linear elasticity is stated; representation "{validation.REPRESENTATION}" only
   if requested, otherwise leave it empty.
-- Material: one uniform material with region "{lbracket.DOMAIN}" and properties E (stress
+- Material: one uniform material with region "{validation.DOMAIN}" and properties E (stress
   unit) and nu (no unit). A material name does not supply E or nu. A named
   datasheet goes in materials[0].data_source.
 - Support: zero-displacement restraints on the top edge of the vertical arm use
-  location "{lbracket.SUPPORT_REGION}", kind "{lbracket.SUPPORT_KIND}", with
+  location "{validation.SUPPORT_REGION}", kind "{validation.SUPPORT_KIND}", with
   components chosen from ["x", "y"]. For a partial clamp or separately named support
   segments, set each boundary_conditions[i].interval to a Value of the form
   {{"value": [x_start, x_end], "unit": "mm"}}, measured along the top edge
@@ -194,22 +194,22 @@ code reports what the solver cannot implement.
   Do not infer interval dimensions. Other edges and support physics retain their
   own wording and must not be silently transformed into a top-arm clamp.
 - Load: one total force spread uniformly over the tip band is location
-  "{lbracket.LOAD_REGION}", kind "{lbracket.LOAD_KIND}", magnitude {{"value": [Fx, Fy], "unit": force
+  "{validation.LOAD_REGION}", kind "{validation.LOAD_KIND}", magnitude {{"value": [Fx, Fy], "unit": force
   unit}}, or a positive scalar with direction {directions}. A pressure or point
   load is not this.
-- Objective: sense "minimize", quantity "{lbracket.OBJECTIVE}"; design_variable
-  "{lbracket.DESIGN_VARIABLE}".
-- Volume: quantity "{lbracket.VOLUME_QUANTITY}", relation "<=", region "{lbracket.REFERENCE_REGION}" only when
+- Objective: sense "minimize", quantity "{validation.OBJECTIVE}"; design_variable
+  "{validation.DESIGN_VARIABLE}".
+- Volume: quantity "{validation.VOLUME_QUANTITY}", relation "<=", region "{validation.REFERENCE_REGION}" only when
   the reference is the full L domain excluding the cut.
 - Stress: record an explicitly stated p-norm exponent in optimization.p_norm_exponent
   as an integer (e.g. 6), not an assumption. The field is optional if not stated.
-  optimization.stress_requirement "{lbracket.VOLUME_ONLY}" only when no stress
-  constraint is wanted; "{lbracket.PNORM_LIMIT}" only for the calibrated volume-averaged
-  p = {lbracket.P_NORM:g} norm, with a constraint quantity "{lbracket.STRESS_QUANTITY}", relation "<=",
-  region "{lbracket.REFERENCE_REGION}" and a limit with a stress unit. Yield or peak stress is a
+  optimization.stress_requirement "{validation.VOLUME_ONLY}" only when no stress
+  constraint is wanted; "{validation.PNORM_LIMIT}" only for the calibrated volume-averaged
+  p = {validation.P_NORM:g} norm, with a constraint quantity "{validation.STRESS_QUANTITY}", relation "<=",
+  region "{validation.REFERENCE_REGION}" and a limit with a stress unit. Yield or peak stress is a
   different quantity and keeps its own name.
-- Units: lengths {", ".join(lbracket.LENGTH_UNITS)}; stresses {", ".join(lbracket.STRESS_UNITS)};
-  forces {", ".join(lbracket.FORCE_UNITS)}.
+- Units: lengths {", ".join(validation.LENGTH_UNITS)}; stresses {", ".join(validation.STRESS_UNITS)};
+  forces {", ".join(validation.FORCE_UNITS)}.
 """
 
 

@@ -13,10 +13,10 @@ import subprocess
 import sys
 import uuid
 
-from project.models import Session
+from project.formulation.models import Session
 from project.storage import canonical, digest, utc_now, write_json
 
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts"
+ARTIFACTS = Path(__file__).resolve().parents[2] / "artifacts"
 PVBATCH = Path("/opt/paraview/bin/pvbatch")
 STARTUP_GRACE_SECONDS = 30
 MAX_ITERATIONS = 500   # largest iteration budget an approval may grant
@@ -72,8 +72,8 @@ def _process_identity(pid: int) -> dict | None:
 
 
 def run_plan(session: Session, max_iterations: int, ranks: int) -> dict:
-    from project.lbracket import assess_spec
-    from project.workflow import ready_to_try
+    from project.formulation.validation import assess_spec
+    from project.formulation.workflow import ready_to_try
 
     if not ready_to_try(session):
         raise ValueError("Resolve blocking specification issues before running.")
@@ -117,8 +117,8 @@ def launch_run(session: Session, *, max_iterations: int, ranks: int, approver: s
     try:
         with (run_dir / "worker.log").open("w") as output:
             worker = subprocess.Popen(
-                [sys.executable, "-m", "project.execution", "--worker", str(run_dir)],
-                cwd=Path(__file__).resolve().parents[1], env=environment,
+                [sys.executable, "-m", "project.services.execution", "--worker", str(run_dir)],
+                cwd=Path(__file__).resolve().parents[2], env=environment,
                 stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
             )
         identity = _process_identity(worker.pid)
@@ -171,7 +171,7 @@ def _render_paraview(run_dir: Path) -> dict:
     if not PVBATCH.exists():
         return {"state": "unavailable", "reason": f"{PVBATCH} not found; mount a ParaView install at /opt/paraview."}
     _set_status(run_dir, step=RENDERING_STEP)
-    script = Path(__file__).resolve().parent / "solver" / "lbracket2d" / "render_paraview.py"
+    script = Path(__file__).resolve().parents[1] / "solver" / "structural2d" / "render_paraview.py"
     environment = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
     try:
         with (run_dir / "paraview.log").open("w") as output:
@@ -201,7 +201,7 @@ def _worker(run_dir: Path) -> int:
                 or canonical(approval["config"]) != canonical(plan["config"])
                 or canonical(approval["spec"]) != canonical(plan["spec"])):
             raise _ApprovalMismatch()
-        command = [sys.executable, "-m", "project.solver.lbracket2d.main",
+        command = [sys.executable, "-m", "project.solver.structural2d.main",
                    "--config", str(run_dir / "config.json"), "--output", str(run_dir / "solver"),
                    "--max-iterations", str(plan["max_iterations"])]
         if plan["mpi_ranks"] > 1:

@@ -12,17 +12,17 @@ from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from project import trace
-from project.ai_errors import ModelCallError, classify_provider_error
+from project.evidence import trace
+from project.agents.errors import ModelCallError, classify_provider_error
 
-from project.models import (
+from project.formulation.models import (
     ProblemSpec,
     Resolution,
     Review,
     Revision,
     Usage,
 )
-from project.prompts import (
+from project.agents.prompts import (
     PARSE_PROMPT,
     RESOLVE_PROMPT,
     REVIEW_PROMPT,
@@ -33,7 +33,7 @@ T = TypeVar("T", bound=BaseModel)
 
 # Load the project .env BEFORE selecting a model. Streamlit and CLI use
 # the same configuration; real environment variables always take priority.
-load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 
 PROVIDER = (os.getenv("FORMULATION_PROVIDER") or "anthropic").strip().lower()
 MODEL = (
@@ -41,7 +41,7 @@ MODEL = (
     or ((os.getenv("FORMULATION_MODEL_A") or "").strip() if PROVIDER == "azure" else "")
     or ("claude-sonnet-4-6" if PROVIDER == "anthropic" else "")
 )
-CACHE_DIR = Path(__file__).resolve().parents[1] / "artifacts" / "cache" / "formulation"
+CACHE_DIR = Path(__file__).resolve().parents[2] / "artifacts" / "cache" / "formulation"
 
 
 def _transport() -> str:

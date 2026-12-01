@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def setup_model(deployment: str):
     """Select an isolated trial's deployment using production model routing.
 
-    Experiment Lab uses the same project.ai transport and credentials as
+    Experiment Lab uses the same project.agents.client transport and credentials as
     New Problem. It NEVER replaces ai._client or rewrites physics code.
     """
     from dotenv import load_dotenv
@@ -34,14 +34,14 @@ def setup_model(deployment: str):
         raise ValueError("Trial is missing its model deployment name")
 
     os.environ["FORMULATION_MODEL"] = deployment
-    # Both Azure OpenAI and Foundry Claude are hosted on Azure; project.ai
+    # Both Azure OpenAI and Foundry Claude are hosted on Azure; project.agents.client
     # chooses the correct API surface by the model family and Claude transport.
     os.environ["FORMULATION_PROVIDER"] = "azure"
     if deployment.lower().startswith("claude-"):
         # Respect an explicit 'anthropic' selection; otherwise use Foundry.
         os.environ.setdefault("FORMULATION_CLAUDE_TRANSPORT", "foundry")
 
-    from project import ai
+    from project.agents import client as ai
 
     if ai.MODEL != deployment or ai.PROVIDER != "azure":
         raise RuntimeError(
@@ -72,7 +72,7 @@ def setup_model(deployment: str):
 
 def wait_for(fid: str, seconds: int = 210):
     """Poll in the SAME process as api._threads."""
-    from project.ui import api
+    from project.services import formulations as api
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         form = api.get(fid)
@@ -128,7 +128,7 @@ def run_trial(folder: Path):
         # No random text is added to the actual engineering prompt.
         ai.CACHE_DIR = folder / "private_cache"
 
-        from project.ui import api
+        from project.services import formulations as api
 
         fid = api.start_formulation(
             job["brief"],
@@ -209,7 +209,7 @@ def run_clarification(folder: Path, request_file: Path):
     })
     try:
         _, provider = setup_model(job["model"])
-        from project.ui import api
+        from project.services import formulations as api
 
         api.add_information(fid, read(request_file)["text"])
         form = wait_for(fid)

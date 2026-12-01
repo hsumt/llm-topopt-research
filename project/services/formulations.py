@@ -1,14 +1,11 @@
-"""The module the UI pages call for formulations, approvals and runs.
+"""Application service for creating, updating and inspecting formulations.
 
 It owns formulation storage and the background formulation steps (threads inside the
-Streamlit process), the pre-solve check, approvals, and launching an approved plan and
-reading its run. The process-flow view model is project.ui.flow_model. Pages import nothing
-from project/ outside project.ui.
+Streamlit process), and the pre-solve check. Approval and execution belong to services.runs.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-import importlib.util
 import json
 import logging
 import re
@@ -17,18 +14,20 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from project import execution, storage, trace
-from project.ai import MODEL   # re-exported for the pages, like EXAMPLES and the constants below
-from project.drawing import geometry_preview, problem_graph
-from project.examples import EXAMPLES
-from project.execution import ARTIFACTS, MAX_ITERATIONS, MAX_RANKS, run_plan
-from project.lbracket import (DOMAIN, LOAD_REGION, REFERENCE_REGION, SUPPORT_COMPONENTS, SUPPORT_REGION, assess_spec,
+from project import storage
+from project.services import execution
+from project.evidence import trace
+from project.agents.client import MODEL   # re-exported for the pages, like EXAMPLES and the constants below
+from project.services.preview import geometry_preview, problem_graph
+from project.formulation.examples import EXAMPLES
+from project.services.execution import ARTIFACTS, MAX_ITERATIONS, MAX_RANKS, run_plan
+from project.formulation.validation import (DOMAIN, LOAD_REGION, REFERENCE_REGION, SUPPORT_COMPONENTS, SUPPORT_REGION, assess_spec,
                               combine_review, reference_spec)
-from project.models import Review, Session
-from project.spec_normalization import normalize_spec, source_alignment_issues
-from project.solver.lbracket2d.config import LBracket2DConfig, reference_config
-from project.solver.lbracket2d.config import case_config, case_spec, CASE_DESCRIPTIONS
-from project.workflow import (UNPARSED_NAME, answer_questions, parse_succeeded, ready_to_try, retry_failure,
+from project.formulation.models import Review, Session
+from project.formulation.normalization import normalize_spec, source_alignment_issues
+from project.solver.structural2d.config import Structural2DConfig, reference_config
+from project.solver.structural2d.config import case_config, case_spec, CASE_DESCRIPTIONS
+from project.formulation.workflow import (UNPARSED_NAME, answer_questions, parse_succeeded, ready_to_try, retry_failure,
                               start_session, refresh_review)
 
 FORMULATIONS = ARTIFACTS / "formulations"
@@ -570,7 +569,7 @@ def precheck(session: Session | None) -> Precheck:
 
 
 def trace_nodes(fid: str) -> list[dict]:
-    """Every recorded trace node of a formulation, in order (see project/trace.py)."""
+    """Every recorded trace node of a formulation, in order (see project/evidence/trace.py)."""
     try:
         return trace.read(_dir(fid))
     except ValueError:
@@ -597,26 +596,6 @@ def element_preview(session: Session | None) -> dict | None:
     config = assess_spec(session.spec).config
     if config is None:
         return None
-    from project.solver.lbracket2d.levelset import initial_densities
+    from project.solver.structural2d.levelset import initial_densities
     densities, _ = initial_densities(config)
     return {"density": densities.round(3).tolist(), "cut_cells": config.cut_cells, "mesh": list(config.mesh_shape)}
-
-
-# ---- simulated run (local demo) ----------------------------------------------------------------
-
-def simulation_available() -> bool:
-    """True where the local presentation demo (project/ui/demo.py, not in the repository) exists."""
-    return importlib.util.find_spec("project.ui.demo") is not None
-
-
-def start_simulation() -> str:
-    """Run the pre-solve pipeline on the demo's scripted model replies and approve the result."""
-    from project.ui import demo
-    return demo.start_simulation()
-
-
-# Compatible public interface for Streamlit pages; implementation in run_api.
-from project.ui.run_api import (
-    flow_version, run_actions, run_info, plan_entry, approve, approve_and_run, launch, get_approval, list_approvals,
-    _run_dir, _run_state, _active_run, _run_pending, _plan_body
-)

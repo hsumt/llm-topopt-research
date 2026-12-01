@@ -8,11 +8,11 @@ import json
 from pathlib import Path
 
 def audit(row, root):
-    from project.models import Session
-    from project.lbracket import assess_spec, CODE_KEY_PREFIX
-    from project.spec_normalization import source_alignment_issues
-    from project.workflow import ready_to_try
-    from project.solver.lbracket2d.config import case_config
+    from project.formulation.models import Session
+    from project.formulation.validation import assess_spec, CODE_KEY_PREFIX
+    from project.formulation.normalization import source_alignment_issues
+    from project.formulation.workflow import ready_to_try
+    from project.solver.structural2d.config import case_config
     from project.experiments.metrics import same_config, configuration_differences
     fid = row['FID']
     if not fid or any(c not in '0123456789abcdefABCDEF' for c in fid):

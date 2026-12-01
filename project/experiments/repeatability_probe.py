@@ -94,7 +94,7 @@ def main():
                 start = time.monotonic()
                 try:
                     with (root / (tag+'.log')).open('w') as log:
-                        proc = subprocess.run([sys.executable,'-u','-m','project.solver.lbracket2d.main','--config',str(root / f'{case}_{group}_input.json'),'--output',str(out),'--max-iterations','100'], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=args.timeout)
+                        proc = subprocess.run([sys.executable,'-u','-m','project.solver.structural2d.main','--config',str(root / f'{case}_{group}_input.json'),'--output',str(out),'--max-iterations','100'], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=args.timeout)
                     row['exit_code'] = proc.returncode
                     if proc.returncode:
                         raise RuntimeError('Nonzero solver exit; see log')

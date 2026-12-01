@@ -11,7 +11,8 @@ def home():
 
     import streamlit as st
 
-    from project.ui import api, routes
+    from project.services import formulations as api
+    from project.ui import routes
     from project.ui.components import diagnostics
 
     CARDS = [
@@ -60,7 +61,8 @@ def new_problem():
     """New problem: describe a design problem and start a formulation."""
     import streamlit as st
 
-    from project.ui import api, routes
+    from project.services import formulations as api
+    from project.ui import routes
 
 
     def _fill_example() -> None:
@@ -122,7 +124,8 @@ def benchmark():
     """Browse documented benchmark cases, without calling an LLM."""
     import streamlit as st
 
-    from project.ui import api, routes
+    from project.services import formulations as api
+    from project.ui import routes
 
 
     def _family(case_id: str) -> str:
@@ -178,7 +181,8 @@ def batch():
 
     import streamlit as st
 
-    from project.ui import api, routes
+    from project.services import formulations as api
+    from project.ui import routes
     from project.ui.components import diagnostics
 
     st.title("Batch")
@@ -227,7 +231,9 @@ def jobs():
     """Jobs: every formulation with its state, and every recorded approval."""
     import streamlit as st
 
-    from project.ui import api, routes
+    from project.services import formulations as api
+    from project.services import runs as run_api
+    from project.ui import routes
     from project.ui.components import diagnostics
     from project.ui.components.spec_view import md
 
@@ -296,7 +302,7 @@ def jobs():
             right.caption(f"{origin} · updated {diagnostics.status_when(f.updated_at)} · id {f.fid[:8]}")
 
     st.subheader("Approvals")
-    approvals = api.list_approvals()
+    approvals = run_api.list_approvals()
     if not approvals:
         st.caption("No approvals recorded yet. Approve a ready formulation from its page, or several together in Batch.")
     for approval in approvals:

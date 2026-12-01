@@ -10,8 +10,8 @@ from project.experiments import (
     audit_matrix, evaluate_formulations as evaluation, metrics, numerical_queue,
     repeatability_probe,
 )
-from project.models import Review, Session
-from project.solver.lbracket2d.config import case_spec
+from project.formulation.models import Review, Session
+from project.solver.structural2d.config import case_spec
 
 
 class TestExperimentMetrics(TestCase):

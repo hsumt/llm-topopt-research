@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 
-from project.models import Issue, ProblemSpec, Value
+from project.formulation.models import Issue, ProblemSpec, Value
 
 _LENGTHS = {"m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254, "inch": 0.0254,
             "inches": 0.0254}
