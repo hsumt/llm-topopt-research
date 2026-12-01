@@ -1,281 +1,139 @@
-"""Bundle project source files into uploadable plain-text snapshots.
+"""Create a reviewable repository inventory; source sharing is opt-in.
 
-Run from anywhere:
-
-    /dolfinx-env/bin/python -m project.tools.bundle_repo
-
-Optional:
-
-    /dolfinx-env/bin/python -m project.tools.bundle_repo \
-        --project-dir project \
-        --max-chars 750000
-
-Output defaults to:
-
-    <repository-root>/_chatgpt_bundle/
+Run: python -m project.tools.bundle_repo
+Add individual approved files: --include INSTALL.md --include .gitignore
+Only tracked, allowlisted text files can be included. Review before uploading.
 """
-
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from datetime import datetime, timezone
 import hashlib
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Iterable
+from pathlib import Path, PurePosixPath
+import subprocess
+import tempfile
 
 
-INCLUDED_SUFFIXES = {".py", ".txt"}
-OUTPUT_DIRECTORY_NAME = "_chatgpt_bundle"
-
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PROJECT_DIRECTORY = REPOSITORY_ROOT / "project"
-DEFAULT_OUTPUT_DIRECTORY = REPOSITORY_ROOT / OUTPUT_DIRECTORY_NAME
-
-EXCLUDED_DIRECTORY_NAMES = {
-    "__pycache__",
+ROOT = Path(__file__).resolve().parents[2]
+INVENTORY_DIRS = {"project", "meeting", "tests", "docs", "docker", ".devcontainer"}
+ROOT_TEXT = {
+    "README.txt", "INSTALL.md", "AGENTS.md", "CLAUDE.md",
+    "Dockerfile", "docker-compose.yml", "requirements.txt",
+    "pyproject.toml", ".gitignore", ".dockerignore", ".gitattributes",
 }
+TEXT_SUFFIXES = {".py", ".md", ".txt", ".toml", ".json", ".yaml", ".yml", ".sh", ".ps1", ".lock"}
+BLOCKED_PARTS = {".git", "_external", "artifacts", "__pycache__", "_chatgpt_bundle", ".ssh", ".aws", ".azure", ".streamlit", "secrets", "credentials"}
+PRIVATE_BASENAMES = {"readme.md", "license"}
+BLOCKED_SUFFIXES = {".pem", ".key", ".pfx", ".p12", ".env"}
 
 
-@dataclass(frozen=True)
-class SourceFile:
-    path: Path
-    relative_path: str
-    text: str
-    sha256: str
-    size_bytes: int
+def git(*args: str) -> bytes:
+    return subprocess.check_output(["git", "-C", str(ROOT), *args])
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Bundle project/**/*.py and project/**/*.txt for ChatGPT."
-    )
-    parser.add_argument(
-        "--project-dir",
-        type=Path,
-        default=DEFAULT_PROJECT_DIRECTORY,
-        help=f"Project directory. Default: {DEFAULT_PROJECT_DIRECTORY}",
-    )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=DEFAULT_OUTPUT_DIRECTORY,
-        help=f"Output directory. Default: {DEFAULT_OUTPUT_DIRECTORY}",
-    )
-    parser.add_argument(
-        "--max-chars",
-        type=int,
-        default=750_000,
-        help="Approximate maximum characters per bundle part. Default: 750000.",
-    )
-    return parser.parse_args()
+def tracked_paths() -> list[str]:
+    return sorted(set(git("ls-files", "-z").decode("utf-8", errors="surrogateescape").split("\0")) - {""})
 
 
-def read_text_safely(path: Path) -> str:
-    raw = path.read_bytes()
-
-    if b"\x00" in raw:
-        raise ValueError(f"Probable binary file despite text suffix: {path}")
-
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return raw.decode("utf-8-sig")
+def privately_excluded(name: str) -> bool:
+    return PurePosixPath(name).name.lower() in PRIVATE_BASENAMES
 
 
-def collect_source_files(project_dir: Path, output_dir: Path) -> list[SourceFile]:
-    files: list[SourceFile] = []
-    output_dir = output_dir.resolve()
-
-    for path in sorted(project_dir.rglob("*")):
-        if not path.is_file():
-            continue
-
-        if path.suffix.lower() not in INCLUDED_SUFFIXES:
-            continue
-        relative_path_obj = path.relative_to(project_dir)
-
-        if any(
-            part in EXCLUDED_DIRECTORY_NAMES
-            for part in relative_path_obj.parts
-        ):
-            continue
-        resolved = path.resolve()
-
-        # Prevent a bundle placed inside project/ from including itself.
-        if output_dir == resolved or output_dir in resolved.parents:
-            continue
-
-        try:
-            text = read_text_safely(path)
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
-            raise RuntimeError(f"Could not include {path}: {exc}") from exc
-
-        relative_path = relative_path_obj.as_posix()
-        raw_utf8 = text.encode("utf-8")
-
-        files.append(
-            SourceFile(
-                path=path,
-                relative_path=relative_path,
-                text=text,
-                sha256=hashlib.sha256(raw_utf8).hexdigest(),
-                size_bytes=len(raw_utf8),
-            )
-        )
-
-    return files
-
-
-def render_file_block(source: SourceFile) -> str:
-    trailing_newline = "" if source.text.endswith("\n") else "\n"
-
-    return (
-        f"\n{'=' * 88}\n"
-        f"BEGIN FILE: project/{source.relative_path}\n"
-        f"SHA256: {source.sha256}\n"
-        f"SIZE_BYTES: {source.size_bytes}\n"
-        f"{'=' * 88}\n"
-        f"{source.text}{trailing_newline}"
-        f"{'-' * 88}\n"
-        f"END FILE: project/{source.relative_path}\n"
-        f"{'-' * 88}\n"
+def allowed(name: str) -> bool:
+    p = PurePosixPath(name)
+    if p.is_absolute() or ".." in p.parts or not p.parts or privately_excluded(name):
+        return False
+    for part in p.parts:
+        lower = part.lower()
+        if (lower in BLOCKED_PARTS or lower.startswith(".env")
+                or "secret" in lower or "credential" in lower
+                or PurePosixPath(lower).suffix in BLOCKED_SUFFIXES):
+            return False
+    return name in ROOT_TEXT or (
+        p.parts[0] in INVENTORY_DIRS and p.suffix.lower() in TEXT_SUFFIXES
     )
 
 
-def split_into_parts(
-    files: Iterable[SourceFile],
-    max_chars: int,
-) -> list[list[SourceFile]]:
-    if max_chars <= 10_000:
-        raise ValueError("--max-chars must be greater than 10000")
-
-    parts: list[list[SourceFile]] = []
-    current_part: list[SourceFile] = []
-    current_chars = 0
-
-    for source in files:
-        block_chars = len(render_file_block(source))
-
-        if current_part and current_chars + block_chars > max_chars:
-            parts.append(current_part)
-            current_part = []
-            current_chars = 0
-
-        current_part.append(source)
-        current_chars += block_chars
-
-    if current_part:
-        parts.append(current_part)
-
-    return parts
+def local_file(name: str) -> Path:
+    path = ROOT / name
+    # Never follow symlinks, including intermediate directory symlinks.
+    if any((ROOT / Path(*PurePosixPath(name).parts[:i])).is_symlink()
+           for i in range(1, len(PurePosixPath(name).parts) + 1)):
+        raise ValueError(f"Symlink excluded: {name}")
+    if not path.is_file() or not path.resolve().is_relative_to(ROOT.resolve()):
+        raise ValueError(f"Missing or unsafe file: {name}")
+    return path
 
 
-def write_parts(
-    output_dir: Path,
-    project_dir: Path,
-    parts: list[list[SourceFile]],
-) -> list[Path]:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-
-    for index, part in enumerate(parts, start=1):
-        output_path = output_dir / f"PROJECT_PART_{index:03d}.txt"
-
-        header = (
-            "CHATGPT PROJECT SOURCE SNAPSHOT\n"
-            f"Source directory: {project_dir.resolve()}\n"
-            "Included suffixes: .py, .txt\n"
-            f"Part: {index} of {len(parts)}\n"
-            f"Files in this part: {len(part)}\n"
-            "\n"
-            "Each original file is enclosed by BEGIN FILE / END FILE markers.\n"
-            "Paths are relative to the repository's project directory.\n"
-        )
-
-        body = "".join(render_file_block(source) for source in part)
-        output_path.write_text(header + body, encoding="utf-8")
-        written.append(output_path)
-
-    return written
-
-
-def write_manifest(
-    output_dir: Path,
-    project_dir: Path,
-    files: list[SourceFile],
-    parts: list[list[SourceFile]],
-) -> Path:
-    manifest_path = output_dir / "MANIFEST.txt"
-
-    lines = [
-        "CHATGPT PROJECT SOURCE BUNDLE MANIFEST",
-        f"Source directory: {project_dir.resolve()}",
-        "Included suffixes: .py, .txt",
-        f"Source files included: {len(files)}",
-        f"Bundle parts: {len(parts)}",
-        "",
-        "UPLOAD",
-        "Upload MANIFEST.txt and every PROJECT_PART_*.txt file together.",
-        "Treat the set as one complete snapshot of llm-topopt-research/project.",
-        "",
-        "FILES BY PART",
+def inventory(paths: list[str]) -> str:
+    paths = [name for name in paths if not privately_excluded(name)]
+    counts = Counter(PurePosixPath(p).parts[0] for p in paths)
+    rows = [
+        "REPOSITORY REVIEW — METADATA ONLY", "",
+        "Index: tracked paths; sizes and line counts: current working tree.",
+        "Untracked files, Git history and explicitly excluded filenames are not included.",
+        "Review filenames and metadata before sharing.", "",
+        f"HEAD: {git('rev-parse', 'HEAD').decode().strip()}",
+        f"Tracked file count (after filename exclusions): {len(paths)}",
+        f"Root .env tracked: {'YES' if '.env' in paths else 'no'}", "",
+        "TRACKED ROOT ENTRIES / FILE COUNTS",
     ]
+    rows.extend(f"{count:6d}  {name!r}" for name, count in sorted(counts.items()))
+    rows.extend(["", "SELECTED TEXT-FILE INVENTORY", "Bytes | Lines | Repository-relative path"])
+    for name in paths:
+        if not allowed(name):
+            continue
+        try:
+            raw = local_file(name).read_bytes()
+            lines = "binary" if b"\0" in raw else str(len(raw.splitlines()))
+            rows.append(f"{len(raw):8d} | {lines:>6} | {name!r}")
+        except (OSError, ValueError):
+            rows.append(f"unavailable | {name!r}")
+    return "\n".join(rows) + "\n"
 
-    for index, part in enumerate(parts, start=1):
-        lines.append("")
-        lines.append(f"[PROJECT_PART_{index:03d}.txt]")
-        for source in part:
-            lines.append(
-                f"project/{source.relative_path} | "
-                f"{source.size_bytes} bytes | "
-                f"sha256={source.sha256}"
-            )
 
-    manifest_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return manifest_path
+def selected_sources(names: list[str], paths: set[str]) -> str:
+    blocks = ["EXPLICITLY SELECTED SOURCE FILES", "Review every file before sharing. This is not a secret scanner.\n"]
+    for name in dict.fromkeys(names):
+        if name not in paths or not allowed(name):
+            raise ValueError(f"Not an approved tracked text path: {name!r}")
+        raw = local_file(name).read_bytes()
+        if b"\0" in raw:
+            raise ValueError(f"Binary content excluded: {name!r}")
+        text = raw.decode("utf-8-sig")
+        blocks.extend([
+            "=" * 80, f"BEGIN FILE: {name}",
+            f"SHA256 (working-tree bytes): {hashlib.sha256(raw).hexdigest()}",
+            "=" * 80, text, f"END FILE: {name}", "",
+        ])
+    return "\n".join(blocks)
 
 
 def main() -> int:
-    args = parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include", action="append", default=[], metavar="FILE",
+                        help="Explicit tracked repository-relative text file; repeat as needed. No directories or globs.")
+    args = parser.parse_args()
+    try:
+        paths = tracked_paths()
+        report = inventory(paths)
+        sources = selected_sources(args.include, set(paths)) if args.include else None
+    except (OSError, UnicodeError, ValueError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, f"Review bundle not created: {exc}\n")
 
-    project_dir = args.project_dir.resolve()
-    output_dir = args.output.resolve()
-
-    if not project_dir.exists() or not project_dir.is_dir():
-        raise SystemExit(
-            f"Project directory not found: {project_dir}\n"
-            "Run this script from llm-topopt-research or pass "
-            "--project-dir /path/to/llm-topopt-research/project"
-        )
-
-    files = collect_source_files(project_dir, output_dir)
-
-    if not files:
-        raise SystemExit(
-            f"No .py or .txt files found under {project_dir}"
-        )
-
-    parts = split_into_parts(files, args.max_chars)
-    written_parts = write_parts(output_dir, project_dir, parts)
-    manifest_path = write_manifest(
-        output_dir, project_dir, files, parts
-    )
-
-    total_bytes = sum(source.size_bytes for source in files)
-
-    print("\nBundle complete")
-    print(f"  Project directory: {project_dir}")
-    print(f"  Included types:    .py, .txt")
-    print(f"  Files included:    {len(files)}")
-    print(f"  Source bytes:      {total_bytes}")
-    print(f"  Bundle parts:      {len(written_parts)}")
-    print(f"  Output directory:  {output_dir}")
-    print(f"  Manifest:          {manifest_path.name}")
-
-    for path in written_parts:
-        print(f"  Part:              {path.name}")
-
-    print("\nUpload MANIFEST.txt and all PROJECT_PART_*.txt files.")
+    parent = ROOT / "artifacts" / "repo_review"
+    parent.mkdir(parents=True, exist_ok=True)
+    prefix = datetime.now(timezone.utc).strftime("review_%Y%m%dT%H%M%SZ_")
+    output = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    (output / "INVENTORY.txt").write_text(report, encoding="utf-8", errors="backslashreplace")
+    if sources is not None:
+        (output / "SELECTED_SOURCE.txt").write_text(sources, encoding="utf-8")
+    print(f"Review folder: {output.relative_to(ROOT)}")
+    print("Created INVENTORY.txt (metadata only).")
+    if sources is not None:
+        print("Created SELECTED_SOURCE.txt (explicitly requested file contents).")
+    print("Inspect and redact the generated files locally before uploading.")
     return 0
 
 
