@@ -28,7 +28,7 @@ def main():
     from project.ui import api,run_api
     from project import execution
     from project.solver.lbracket2d.config import case_config
-    from meeting.numerical_queue import same_config
+    from project.experiments.numerical_queue import same_config
     from project.workflow import ready_to_try
     import numpy as np
     root=Path('artifacts/tuesday')/('paired_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'_'+uuid.uuid4().hex[:6])

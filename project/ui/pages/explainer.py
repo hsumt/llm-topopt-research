@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from meeting import explainer_core as core
+from project.services import explainer_core as core
 from project import trace
 from project.ui import api, routes
 

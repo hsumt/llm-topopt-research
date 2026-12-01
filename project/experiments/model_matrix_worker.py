@@ -2,7 +2,7 @@
 """ATO model matrix: coordinator and isolated production-workflow workers.
 
 Each trial makes a real saved ATO formulation. No solver/agent code is replaced.
-Launch only through Experiment Lab (or `python -m meeting.model_matrix_worker batch PATH 2`).
+Launch only through Experiment Lab (or `python -m project.experiments.model_matrix_worker batch PATH 2`).
 """
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ import sys
 import time
 
 from project.storage import read_json_record as read, utc_now as stamp, write_json as save
-from meeting import benchmark as bench
+from project.experiments import benchmark as bench
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def setup_model(deployment: str):
@@ -257,7 +257,7 @@ def run_batch(batch_dir: Path, parallel: int):
                 proc = subprocess.run(
                     [
                         sys.executable,
-                        "-m", "meeting.model_matrix_worker",
+                        "-m", "project.experiments.model_matrix_worker",
                         "trial", str(folder),
                     ],
                     cwd=ROOT,
@@ -315,7 +315,7 @@ def run_batch(batch_dir: Path, parallel: int):
 def main():
     if len(sys.argv) < 3:
         raise SystemExit(
-            "Usage: python -m meeting.model_matrix_worker "
+            "Usage: python -m project.experiments.model_matrix_worker "
             "batch|trial|clarify PATH [parallel|request]"
         )
 

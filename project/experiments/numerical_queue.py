@@ -18,9 +18,9 @@ import time
 
 from project import storage
 from project.storage import read_json_record as read, utc_now as now
-from meeting import benchmark as bench
+from project.experiments import benchmark as bench
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 _LAUNCH_LOCK = Lock()
 
 
@@ -375,6 +375,6 @@ def main(batch_dir: Path) -> None:
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit(
-            "Usage: python -m meeting.numerical_queue BATCH_DIR"
+            "Usage: python -m project.experiments.numerical_queue BATCH_DIR"
         )
     main(Path(sys.argv[1]).resolve())

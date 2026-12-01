@@ -12,7 +12,7 @@ import re
 
 from project import storage, trace
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 FORMULATIONS = ROOT / "artifacts" / "formulations"
 FID_PATTERN = re.compile(r"[0-9a-f]{32}\Z")
 

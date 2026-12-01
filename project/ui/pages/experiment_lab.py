@@ -2,7 +2,7 @@
 """ATO Experiment Lab: multi-model, multi-case formulation matrix.
 
 Save as project/ui/pages/experiment_lab.py.
-Requires meeting/benchmark.py and meeting/model_matrix_worker.py.
+Uses the project.experiments benchmark and model-matrix worker.
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from meeting import benchmark as bench
-from meeting.model_matrix_worker import read, stamp
+from project.experiments import benchmark as bench
+from project.experiments.model_matrix_worker import read, stamp
 from project import storage, trace
 from project.ui import routes
 from project.solver.lbracket2d.config import CASE_DESCRIPTIONS
@@ -143,7 +143,7 @@ def start_batch(
         subprocess.Popen(
             [
                 sys.executable,
-                "-m", "meeting.model_matrix_worker",
+                "-m", "project.experiments.model_matrix_worker",
                 "batch", str(folder), str(parallel),
             ],
             cwd=ROOT,
@@ -159,7 +159,7 @@ def start_batch(
                 [
                     sys.executable,
                     "-m",
-                    "meeting.numerical_queue",
+                    "project.experiments.numerical_queue",
                     str(folder),
                 ],
                 cwd=ROOT,
@@ -960,7 +960,7 @@ def dashboard():
                                 [
                                     sys.executable,
                                     "-m",
-                                    "meeting.model_matrix_worker",
+                                    "project.experiments.model_matrix_worker",
                                     "clarify",
                                     str(job_dir),
                                     str(request_file),

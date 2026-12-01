@@ -3,11 +3,13 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
+import sys
 from unittest import TestCase
 from unittest.mock import patch
 
-from meeting import benchmark as bench, model_matrix_worker as worker, numerical_queue as queue
+from project.experiments import benchmark as bench, model_matrix_worker as worker, numerical_queue as queue
 from project import ai, storage
+from project.services import explainer_core
 from project.solver.lbracket2d.config import case_config
 
 
@@ -85,3 +87,25 @@ class TestExperimentScoring(TestCase):
     def test_comparators_remain_distinct(self):
         self.assertTrue(bench.same(1.0, 1.0 + 1e-9))
         self.assertFalse(queue.same_config(1.0, 1.0 + 1e-9))
+
+    def test_relocated_modules_keep_repository_root(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(worker.ROOT, root)
+        self.assertEqual(queue.ROOT, root)
+        self.assertEqual(explainer_core.ROOT, root)
+        self.assertEqual(explainer_core.folder_for("a" * 32),
+                         root / "artifacts" / "formulations" / ("a" * 32))
+
+    def test_coordinator_launches_relocated_worker(self):
+        with TemporaryDirectory() as tmp:
+            batch = Path(tmp)
+            job = batch / "jobs" / "offline-test"
+            job.mkdir(parents=True)
+            storage.write_json(batch / "batch.json", {"job_ids": [job.name]})
+            with patch.object(worker.subprocess, "run", return_value=NS(returncode=0)) as launch:
+                worker.run_batch(batch, 1)
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0], [sys.executable, "-m",
+                "project.experiments.model_matrix_worker", "trial", str(job)])
+            self.assertEqual(launch.call_args.kwargs["cwd"], worker.ROOT)
+            self.assertNotIn("error", storage.read_json_record(batch / "done.json"))

@@ -1,9 +1,9 @@
 """Fresh Azure formulation benchmarks, using the production ATO workflow.
 
 From the repository root:
-  python -m meeting.benchmark --list
-  python -m meeting.benchmark --cases cantilever2d_partial --reps 1
-  python -m meeting.benchmark --reps 2 --model YOUR_AZURE_DEPLOYMENT
+  python -m project.experiments.benchmark --list
+  python -m project.experiments.benchmark --cases cantilever2d_partial --reps 1
+  python -m project.experiments.benchmark --reps 2 --model YOUR_AZURE_DEPLOYMENT
 
 This never runs FEniCSx or edits the solver.
 """

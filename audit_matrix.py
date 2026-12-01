@@ -17,7 +17,7 @@ def audit(row, root):
     from project.spec_normalization import source_alignment_issues
     from project.workflow import ready_to_try
     from project.solver.lbracket2d.config import case_config
-    from meeting.numerical_queue import same_config
+    from project.experiments.numerical_queue import same_config
     fid = row['FID']
     if not fid or any(c not in '0123456789abcdefABCDEF' for c in fid):
         raise ValueError('Invalid formulation ID')
