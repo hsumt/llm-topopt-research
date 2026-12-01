@@ -1,8 +1,8 @@
 """Run saved, ready AI formulations through the existing approval gate. Dry-run by default.
-From repo root: python paired_runs.py audit_results.json [--approve NAME]
+From repo root: python -m project.experiments.paired_runs audit_results.json [--approve NAME]
 No model calls; no solver changes; never approves a mismatched or blocked configuration.
 """
-import argparse, csv, json, math, os, sys, time, uuid
+import argparse, csv, json, os, time, uuid
 from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import contextmanager
@@ -24,11 +24,10 @@ def main():
     ap.add_argument('--manual-root',type=Path,default=Path('artifacts/tuesday'))
     ap.add_argument('--timeout',type=int,default=600)
     args=ap.parse_args()
-    sys.path.insert(0,str(Path.cwd()))
     from project.ui import api,run_api
     from project import execution
     from project.solver.lbracket2d.config import case_config
-    from project.experiments.numerical_queue import same_config
+    from project.experiments.metrics import same_config, relative_difference, density_errors
     from project.workflow import ready_to_try
     import numpy as np
     root=Path('artifacts/tuesday')/('paired_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'_'+uuid.uuid4().hex[:6])
@@ -83,10 +82,9 @@ def main():
             for field in ('volume_fraction','compliance','stress_pnorm_pa'):
                 a=baseline['last_evaluated_design'][field]; b=ai['last_evaluated_design'][field]
                 row['manual_'+field]=a; row['ai_'+field]=b; row['delta_'+field]=b-a
-                row['relative_delta_'+field]=abs(b-a)/max(abs(a),1e-30)
+                row['relative_delta_'+field]=relative_difference(a,b)
             a=np.load(manual/'states'/'density_final.npy',allow_pickle=False); b=np.load(rd/'solver'/'states'/'density_final.npy',allow_pickle=False)
-            if a.shape!=b.shape: raise ValueError('density array shape differs')
-            row['density_mae']=float(np.mean(np.abs(a-b))); row['density_max_abs']=float(np.max(np.abs(a-b)))
+            row['density_mae'], row['density_max_abs'] = density_errors(a, b)
             row['status']='compared'
         except Exception as exc:
             row['error']=type(exc).__name__+': '+str(exc)

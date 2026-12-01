@@ -1,15 +1,11 @@
 """Read-only, no-API audit of saved first-pass ATO matrix trials.
-Run from repository root: python /path/audit_matrix.py matrix.csv > audit.json
+Run from repository root: python -m project.experiments.audit_matrix matrix.csv > audit.json
 Requires current repository imports. Does not approve or run any solver.
 """
 import argparse
 import csv
 import json
-import sys
 from pathlib import Path
-
-sys.path.insert(0, str(Path.cwd()))
-
 
 def audit(row, root):
     from project.models import Session
@@ -17,7 +13,7 @@ def audit(row, root):
     from project.spec_normalization import source_alignment_issues
     from project.workflow import ready_to_try
     from project.solver.lbracket2d.config import case_config
-    from project.experiments.numerical_queue import same_config
+    from project.experiments.metrics import same_config, configuration_differences
     fid = row['FID']
     if not fid or any(c not in '0123456789abcdefABCDEF' for c in fid):
         raise ValueError('Invalid formulation ID')
@@ -34,9 +30,7 @@ def audit(row, root):
     reference = case_config(row['Case']).to_dict() if row['Case'] not in {'missing_force','unsupported_3d'} else None
     differences = None
     if actual is not None and reference is not None:
-        differences = {k: {'actual': actual.get(k), 'reference': reference.get(k)}
-                       for k in sorted(actual.keys() | reference.keys())
-                       if k not in actual or k not in reference or not same_config(actual[k], reference[k])}
+        differences = configuration_differences(actual, reference)
     return {'trial':row['Trial'], 'model':row['Model'], 'case':row['Case'], 'fid':fid,
             'parsed':parsed, 'matrix_ready':row['Ready'], 'matrix_fidelity':row['Fidelity'],
             'parser_plus_code_ready_counterfactual':code_ready,

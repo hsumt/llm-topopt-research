@@ -11,7 +11,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from threading import Lock
-import math
 import os
 import sys
 import time
@@ -19,6 +18,7 @@ import time
 from project import storage
 from project.storage import read_json_record as read, utc_now as now
 from project.experiments import benchmark as bench
+from project.experiments.metrics import same_config
 
 ROOT = Path(__file__).resolve().parents[2]
 _LAUNCH_LOCK = Lock()
@@ -27,24 +27,6 @@ _LAUNCH_LOCK = Lock()
 def write(path: Path, **values) -> None:
     storage.write_json(path, values)
 
-
-def same_config(a, b) -> bool:
-    """Compare all saved solver settings, including defaults."""
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(
-            same_config(a[k], b[k]) for k in a
-        )
-    if isinstance(a, (tuple, list)) and isinstance(b, (tuple, list)):
-        return len(a) == len(b) and all(
-            same_config(x, y) for x, y in zip(a, b)
-        )
-    if isinstance(a, bool) or isinstance(b, bool):
-        return a is b
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        return math.isclose(
-            a, b, rel_tol=1e-10, abs_tol=1e-12
-        )
-    return a == b
 
 
 def eligible(job: dict, result: dict) -> tuple[bool, str]:

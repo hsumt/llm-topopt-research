@@ -1,10 +1,11 @@
 """Fixed-budget MPI correctness and timing probe. Runs sequentially, no API calls.
-From repository root: python mpi_probe.py --ranks 1 2 4 --iterations 30
+From repository root: python -m project.experiments.mpi_probe --ranks 1 2 4 --iterations 30
 """
 import argparse,csv,json,os,shutil,subprocess,sys,time,uuid
 from datetime import datetime,timezone
 from pathlib import Path
 import numpy as np
+from project.experiments.metrics import relative_difference
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--ranks',type=int,nargs='+',default=[1,2]);p.add_argument('--iterations',type=int,default=30);p.add_argument('--repeats',type=int,default=1);p.add_argument('--timeout',type=int,default=180);a=p.parse_args()
@@ -35,8 +36,8 @@ def main():
                 if baseline is None and n==1:baseline=(s,d,h)
                 if baseline is not None:
                     bs,bd,bh=baseline;row['same_input']=s['input']==bs['input'];row['density_mae']=float(np.mean(np.abs(d-bd)));row['density_max_abs']=float(np.max(np.abs(d-bd)));row['history_max_abs_volume']=float(np.max(np.abs(np.atleast_2d(h)[:,1]-np.atleast_2d(bh)[:,1])))
-                    row['relative_compliance_delta']=abs(row['compliance']-bs['last_evaluated_design']['compliance'])/max(abs(bs['last_evaluated_design']['compliance']),1e-30)
-                    row['relative_stress_delta']=abs(row['stress_pnorm_pa']-bs['last_evaluated_design']['stress_pnorm_pa'])/max(abs(bs['last_evaluated_design']['stress_pnorm_pa']),1e-30)
+                    row['relative_compliance_delta']=relative_difference(bs['last_evaluated_design']['compliance'], row['compliance'])
+                    row['relative_stress_delta']=relative_difference(bs['last_evaluated_design']['stress_pnorm_pa'], row['stress_pnorm_pa'])
                     row['raw_wall_speedup']=float(np.median(reference_runtime))/row['wall_s']
                 row['status']='completed'
             except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired,KeyError) as e:row.update(status='failed',error=type(e).__name__+': '+str(e),wall_s=time.monotonic()-start)
