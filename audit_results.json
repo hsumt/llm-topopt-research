@@ -1,0 +1,305 @@
+{
+  "note": "Retrospective first-pass readiness counterfactual, not a live parser-only experiment. Current code may differ from the code that generated the trial. No run approvals.",
+  "trials": [
+    {
+      "trial": "A_cantilever2d_r1_ccf87",
+      "model": "gpt-6-astra",
+      "case": "cantilever2d",
+      "fid": "22e3c44470294325a2267e7e5e53dde0",
+      "parsed": true,
+      "matrix_ready": "True",
+      "matrix_fidelity": "True",
+      "parser_plus_code_ready_counterfactual": true,
+      "full_ready_recomputed": true,
+      "full_config_match": true,
+      "full_config_differences": {},
+      "code_blockers": [],
+      "source_alignment_issues": [],
+      "merged_review_blockers": [],
+      "non_code_review_blockers": [],
+      "questions": [],
+      "failure": null,
+      "revision_count": 0,
+      "usage": [
+        {
+          "step": "parse",
+          "model": "gpt-6-astra",
+          "input_tokens": 3822,
+          "output_tokens": 652,
+          "cache_hit": false
+        },
+        {
+          "step": "review",
+          "model": "gpt-6-astra",
+          "input_tokens": 1625,
+          "output_tokens": 47,
+          "cache_hit": false
+        }
+      ]
+    },
+    {
+      "trial": "A_half_mbb2d_patch_r1_81795",
+      "model": "gpt-6-astra",
+      "case": "half_mbb2d_patch",
+      "fid": "e1027871b22e4c429c3cc0c7b266d8ac",
+      "parsed": true,
+      "matrix_ready": "True",
+      "matrix_fidelity": "True",
+      "parser_plus_code_ready_counterfactual": true,
+      "full_ready_recomputed": true,
+      "full_config_match": true,
+      "full_config_differences": {},
+      "code_blockers": [],
+      "source_alignment_issues": [],
+      "merged_review_blockers": [],
+      "non_code_review_blockers": [],
+      "questions": [],
+      "failure": null,
+      "revision_count": 0,
+      "usage": [
+        {
+          "step": "parse",
+          "model": "gpt-6-astra",
+          "input_tokens": 3828,
+          "output_tokens": 688,
+          "cache_hit": false
+        },
+        {
+          "step": "review",
+          "model": "gpt-6-astra",
+          "input_tokens": 1659,
+          "output_tokens": 53,
+          "cache_hit": false
+        }
+      ]
+    },
+    {
+      "trial": "A_simplified_2D_holes_r1_9be1b",
+      "model": "gpt-6-astra",
+      "case": "simplified_2D_holes",
+      "fid": "a9a2ffff94894505bdd79fd2e29f612a",
+      "parsed": true,
+      "matrix_ready": "False",
+      "matrix_fidelity": "True",
+      "parser_plus_code_ready_counterfactual": true,
+      "full_ready_recomputed": false,
+      "full_config_match": false,
+      "full_config_differences": {
+        "support_segments_m": {
+          "actual": [
+            [
+              0.0,
+              0.04,
+              [
+                "x",
+                "y"
+              ]
+            ]
+          ],
+          "reference": null
+        }
+      },
+      "code_blockers": [],
+      "source_alignment_issues": [],
+      "merged_review_blockers": [
+        {
+          "key": "stress_measure_and_calibration",
+          "field": "optimization.stress_requirement",
+          "description": "The request specifies a calibrated p=6 stress p-norm, but neither the request nor the spec defines the scalar stress measure, aggregation normalization, or calibration rule. The spec also omits the explicit calibration requirement. These definitions determine what the 125 MPa limit actually constrains.",
+          "blocking": true,
+          "kind": "decision"
+        }
+      ],
+      "non_code_review_blockers": [
+        {
+          "key": "stress_measure_and_calibration",
+          "field": "optimization.stress_requirement",
+          "description": "The request specifies a calibrated p=6 stress p-norm, but neither the request nor the spec defines the scalar stress measure, aggregation normalization, or calibration rule. The spec also omits the explicit calibration requirement. These definitions determine what the 125 MPa limit actually constrains.",
+          "blocking": true,
+          "kind": "decision"
+        }
+      ],
+      "questions": [
+        {
+          "key": "define_calibrated_stress_limit",
+          "issue_keys": [
+            "stress_measure_and_calibration"
+          ],
+          "prompt": "For the stated p=6 stress limit of 125 MPa, what scalar stress should be aggregated, over which material region, and how should the aggregate be normalized and calibrated? Please provide the intended definition or a governing reference, including whether calibration is intended to estimate the maximum stress.",
+          "why": "Different stress measures, averaging regions, and calibration rules produce different feasible designs even with the same exponent and stress limit.",
+          "answer_type": "text",
+          "options": [],
+          "example_answer": null
+        }
+      ],
+      "failure": null,
+      "revision_count": 0,
+      "usage": [
+        {
+          "step": "parse",
+          "model": "gpt-6-astra",
+          "input_tokens": 3840,
+          "output_tokens": 895,
+          "cache_hit": false
+        },
+        {
+          "step": "review",
+          "model": "gpt-6-astra",
+          "input_tokens": 1783,
+          "output_tokens": 515,
+          "cache_hit": false
+        }
+      ]
+    },
+    {
+      "trial": "B_cantilever2d_r1_0a641",
+      "model": "gpt-6-luna",
+      "case": "cantilever2d",
+      "fid": "b9d6632f5f9d4fe59747a2fbfed286a9",
+      "parsed": true,
+      "matrix_ready": "False",
+      "matrix_fidelity": "True",
+      "parser_plus_code_ready_counterfactual": true,
+      "full_ready_recomputed": false,
+      "full_config_match": true,
+      "full_config_differences": {},
+      "code_blockers": [],
+      "source_alignment_issues": [],
+      "merged_review_blockers": [
+        {
+          "key": "attachment_material",
+          "field": "optimization",
+          "description": "The support and load are specified, but it is unclear whether their real attachment interfaces must remain material as the design evolves. This affects whether the optimized plate can remove material from those interfaces.",
+          "blocking": true,
+          "kind": "decision"
+        }
+      ],
+      "non_code_review_blockers": [
+        {
+          "key": "attachment_material",
+          "field": "optimization",
+          "description": "The support and load are specified, but it is unclear whether their real attachment interfaces must remain material as the design evolves. This affects whether the optimized plate can remove material from those interfaces.",
+          "blocking": true,
+          "kind": "decision"
+        }
+      ],
+      "questions": [
+        {
+          "key": "attachment_material",
+          "issue_keys": [
+            "attachment_material"
+          ],
+          "prompt": "How are the plate\u2019s support and force-transfer interfaces physically attached, and must material at either interface remain solid throughout optimization? State whether the stated edge regions represent continuous attachments or localized attachment patches, and whether those regions are protected from material removal.",
+          "why": "The attachment behavior and any protected material at the interfaces can change the feasible designs and their compliance.",
+          "answer_type": "text",
+          "options": [],
+          "example_answer": null
+        }
+      ],
+      "failure": null,
+      "revision_count": 0,
+      "usage": [
+        {
+          "step": "parse",
+          "model": "gpt-6-luna",
+          "input_tokens": 3822,
+          "output_tokens": 887,
+          "cache_hit": false
+        },
+        {
+          "step": "review",
+          "model": "gpt-6-luna",
+          "input_tokens": 1576,
+          "output_tokens": 1251,
+          "cache_hit": false
+        }
+      ]
+    },
+    {
+      "trial": "B_half_mbb2d_patch_r1_f5fac",
+      "model": "gpt-6-luna",
+      "case": "half_mbb2d_patch",
+      "fid": "1cbd6b58c44544d7a66ec9cd0c6ef62e",
+      "parsed": true,
+      "matrix_ready": "True",
+      "matrix_fidelity": "True",
+      "parser_plus_code_ready_counterfactual": true,
+      "full_ready_recomputed": true,
+      "full_config_match": true,
+      "full_config_differences": {},
+      "code_blockers": [],
+      "source_alignment_issues": [],
+      "merged_review_blockers": [],
+      "non_code_review_blockers": [],
+      "questions": [],
+      "failure": null,
+      "revision_count": 0,
+      "usage": [
+        {
+          "step": "parse",
+          "model": "gpt-6-luna",
+          "input_tokens": 3828,
+          "output_tokens": 1142,
+          "cache_hit": false
+        },
+        {
+          "step": "review",
+          "model": "gpt-6-luna",
+          "input_tokens": 1622,
+          "output_tokens": 377,
+          "cache_hit": false
+        }
+      ]
+    },
+    {
+      "trial": "B_simplified_2D_holes_r1_70f1d",
+      "model": "gpt-6-luna",
+      "case": "simplified_2D_holes",
+      "fid": "4c2bb3ef90764a66bb3bb799312570f0",
+      "parsed": true,
+      "matrix_ready": "False",
+      "matrix_fidelity": "True",
+      "parser_plus_code_ready_counterfactual": true,
+      "full_ready_recomputed": false,
+      "full_config_match": false,
+      "full_config_differences": {
+        "support_segments_m": {
+          "actual": [
+            [
+              0.0,
+              0.04,
+              [
+                "x",
+                "y"
+              ]
+            ]
+          ],
+          "reference": null
+        }
+      },
+      "code_blockers": [],
+      "source_alignment_issues": [],
+      "merged_review_blockers": [],
+      "non_code_review_blockers": [],
+      "questions": [],
+      "failure": {
+        "stage": "review",
+        "code": "truncated_response",
+        "message": "The model's response reached its output limit before it finished.",
+        "next_step": "Retry the AI step. If it repeats, increase this stage's output allowance or shorten the request while retaining the engineering requirements.",
+        "request_state": "response_received",
+        "retryable": true
+      },
+      "revision_count": 0,
+      "usage": [
+        {
+          "step": "parse",
+          "model": "gpt-6-luna",
+          "input_tokens": 3840,
+          "output_tokens": 1555,
+          "cache_hit": false
+        }
+      ]
+    }
+  ]
+}

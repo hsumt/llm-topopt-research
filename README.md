@@ -359,4 +359,4 @@ Apache-2.0.
 
 python -m streamlit run project/app.py \
   --server.address 0.0.0.0 \
-  --server.port 8502
+  --server.port 8501
