@@ -1,7 +1,0 @@
-Trial,Model,Case,Repeat,Status,Expected,Ready,Fidelity,Input,Output,Calls,Cache,Seconds,Cost USD,Failure,Mismatches,FID
-A_cantilever2d_r1_ccf87,gpt-6-astra,cantilever2d,1,completed,True,True,True,5447,699,2,0,13.72,,,,22e3c44470294325a2267e7e5e53dde0
-A_half_mbb2d_patch_r1_81795,gpt-6-astra,half_mbb2d_patch,1,completed,True,True,True,5487,741,2,0,13.96,,,,e1027871b22e4c429c3cc0c7b266d8ac
-A_simplified_2D_holes_r1_9be1b,gpt-6-astra,simplified_2D_holes,1,completed,False,False,True,5623,1410,2,0,26.76,,,,a9a2ffff94894505bdd79fd2e29f612a
-B_cantilever2d_r1_0a641,gpt-6-luna,cantilever2d,1,completed,False,False,True,5398,2138,2,0,35.16,,,,b9d6632f5f9d4fe59747a2fbfed286a9
-B_half_mbb2d_patch_r1_f5fac,gpt-6-luna,half_mbb2d_patch,1,completed,True,True,True,5450,1519,2,0,23.85,,,,1cbd6b58c44544d7a66ec9cd0c6ef62e
-B_simplified_2D_holes_r1_70f1d,gpt-6-luna,simplified_2D_holes,1,completed,False,False,True,3840,1555,1,0,48.49,,truncated_response,,4c2bb3ef90764a66bb3bb799312570f0
