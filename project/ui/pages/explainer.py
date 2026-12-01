@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from project.services import explainer_core as core
+from project.services import explanation as core
 from project.evidence import trace
 from project.services import formulations as api
 from project.ui import routes

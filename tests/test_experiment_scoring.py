@@ -10,7 +10,7 @@ from unittest.mock import patch
 from project.experiments import benchmark as bench, model_matrix_worker as worker, numerical_queue as queue
 from project import storage
 from project.agents import client as ai
-from project.services import explainer_core
+from project.services import explanation
 from project.solver.structural2d.config import case_config
 
 
@@ -93,8 +93,8 @@ class TestExperimentScoring(TestCase):
         root = Path(__file__).resolve().parents[1]
         self.assertEqual(worker.ROOT, root)
         self.assertEqual(queue.ROOT, root)
-        self.assertEqual(explainer_core.ROOT, root)
-        self.assertEqual(explainer_core.folder_for("a" * 32),
+        self.assertEqual(explanation.ROOT, root)
+        self.assertEqual(explanation.folder_for("a" * 32),
                          root / "artifacts" / "formulations" / ("a" * 32))
 
     def test_coordinator_launches_relocated_worker(self):

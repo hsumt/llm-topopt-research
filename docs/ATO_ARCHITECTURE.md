@@ -31,7 +31,7 @@ code or declare numerical outcomes.
 5. `services.execution` revalidates the plan and dispatches an isolated solver process.
 6. `solver.structural2d.main` runs FEA and level-set optimization and records numerical
    evidence. Run completion is not a convergence or feasibility certificate.
-7. `services.runs` and `services.explainer_core` inspect saved records. UI components
+7. `services.runs` and `services.explanation` inspect saved records. UI components
    present them. Experimental tools compare reference inputs and numerical outputs.
 
 Core packages must not import Streamlit pages or UI APIs. Existing benchmark/template
@@ -46,7 +46,7 @@ python -m unittest discover -s tests -v
 python -m project.experiments.benchmark --list
 python -m project.experiments.evaluate_formulations PACKET.zip
 python -m project.solver.structural2d.main --help
-python -m project.solver.structural2d.verify_supports --help
+python -m project.solver.structural2d.verify_backend --help
 ```
 
 The formulation evaluator is a dry run unless `--live` is supplied. A direct solver
@@ -70,3 +70,18 @@ comparisons use strict history validation; live displays tolerate incomplete fil
 This is not a numerical convergence or feasibility assessment. Benchmark definitions
 still share the solver config module. The
 original upstream-derived FEA functions are retained for provenance pending review.
+
+## Verification entry points
+
+`tests/` is the automated offline regression suite, separate from the application.
+Run `python -m unittest discover -s tests -v` from the repository root. Tests are
+not benchmark results and do not establish convergence or constraint feasibility.
+`python -m project.solver.structural2d.verify_backend` additionally checks typed
+reference configurations and FE boundary operators when DOLFINx is installed.
+The optional `--full` executes one iteration per reference case and stops at the
+first failure. Preserve its logs, including failures. The known intermittent native
+initialization issue remains open.
+
+`pyfea.py` and `utils.py` retain upstream-derived names for provenance; see the
+solver's `PROVENANCE.md`. Do not treat unused upstream capabilities as connected
+ATO capabilities.

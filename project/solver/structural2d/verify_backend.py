@@ -1,7 +1,7 @@
 """One-command acceptance for the generalized 2-D structural interface.
 
-    python -m project.solver.structural2d.verify_supports          # typed contracts + FEA boundary assembly
-    python -m project.solver.structural2d.verify_supports --full   # above + 1-iteration optimizations
+    python -m project.solver.structural2d.verify_backend          # typed contracts + FEA boundary assembly
+    python -m project.solver.structural2d.verify_backend --full   # above + 1-iteration optimizations
 
 The first path deliberately does NOT initialize ParaLeSTO: it isolates FE
 boundary/force assembly from the pre-existing integrated native startup crash.

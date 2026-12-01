@@ -1,6 +1,6 @@
 """Offline, deterministic AI-to-Composer integration tests (no LLM, no FEniCSx).
 
-Run: python -m unittest discover -s tests -p 'test_composer_ai_handoff.py' -v
+Run: python -m unittest discover -s tests -p 'test_formulation_solver_handoff.py' -v
 """
 
 from __future__ import annotations
