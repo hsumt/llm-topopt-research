@@ -86,11 +86,56 @@ def same(a,b):
     return a==b
 
 
-def run_trial(case, repeat, root):
-    from project import ai
-    from project.workflow import start_session, ready_to_try
+def session_metrics(session, fallback_failure=""):
+    """Common first-pass metrics; retain the caller's record schema."""
+    from project.workflow import ready_to_try
+
+    return dict(
+        parsed=bool(session.parse_completed),
+        ready=bool(ready_to_try(session)),
+        failure=session.failure.code if session.failure else fallback_failure,
+        input_tokens=sum(u.input_tokens for u in session.usage),
+        output_tokens=sum(u.output_tokens for u in session.usage),
+        model_calls=len(session.usage),
+        cache_hits=sum(bool(u.cache_hit) for u in session.usage),
+    )
+
+
+def score_case(session, case, metrics):
+    """Shared legacy benchmark scoring, not full configuration validation."""
     from project.lbracket import assess_spec
     from project.solver.lbracket2d.config import case_config
+
+    assessment = assess_spec(session.spec) if session.parse_completed else None
+    blockers = (
+        [i.description for i in assessment.issues if i.blocking] if assessment else []
+    ) + [i.description for i in session.review.issues if i.blocking]
+    result = dict(blockers=blockers, mismatches=[], fidelity=None, expected_behavior=False)
+    if case not in NEGATIVE:
+        actual = assessment.config if assessment else None
+        expected = case_config(case)
+        result["mismatches"] = (
+            [f for f in FIELDS if not same(getattr(actual, f), getattr(expected, f))]
+            if actual is not None else list(FIELDS)
+        )
+        result["fidelity"] = not result["mismatches"]
+        result["expected_behavior"] = bool(metrics["ready"] and result["fidelity"])
+    else:
+        if case == "missing_force":
+            retained = all(load.magnitude is None for load in session.spec.loads)
+        else:
+            g = session.spec.geometry
+            retained = g is not None and g.physical_dimension == 3
+        result["expected_behavior"] = bool(
+            metrics["parsed"] and not metrics["ready"] and not metrics["failure"]
+            and retained and blockers
+        )
+    return result
+
+
+def run_trial(case, repeat, root):
+    from project import ai
+    from project.workflow import start_session
     folder = root / f"{case}_r{repeat}"
     folder.mkdir()
     ai.CACHE_DIR = folder / "empty_cache"  # disables LOCAL request-cache reuse
@@ -106,39 +151,13 @@ def run_trial(case, repeat, root):
     try:
         session = start_session(prompt, "x right, y up; coordinates from the lower-left corner.")
         (folder / "session.json").write_text(session.model_dump_json(indent=2), encoding="utf-8")
-        record["parsed"] = bool(session.parse_completed)
-        record["ready"] = bool(ready_to_try(session))
-        record["failure"] = session.failure.code if session.failure else ""
-        record["calls"] = len(session.usage)
-        record["input_tokens"] = sum(u.input_tokens for u in session.usage)
-        record["output_tokens"] = sum(u.output_tokens for u in session.usage)
-        record["local_cache_hits"] = sum(bool(u.cache_hit) for u in session.usage)
-        assessment = assess_spec(session.spec) if session.parse_completed else None
-        record["blocking_reasons"] = (
-            [i.description for i in assessment.issues if i.blocking] if assessment else []
-        ) + [i.description for i in session.review.issues if i.blocking]
-        if case in POSITIVE:
-            expected = case_config(case)
-            actual = assessment.config if assessment else None
-            record["mismatches"] = (
-                [field for field in FIELDS if not same(getattr(actual,field),getattr(expected,field))]
-                if actual is not None else list(FIELDS)
-            )
-            record["fidelity"] = not record["mismatches"]
-            record["expected_behavior"] = record["ready"] and record["fidelity"]
-
-        elif case == "missing_force":
-            # A rejection for unrelated missing data is not enough: the load must stay unknown.
-            no_fabricated_force = all(x.magnitude is None for x in session.spec.loads)
-            record["expected_behavior"] = (record["parsed"] and not record["ready"]
-                                            and not record["failure"] and no_fabricated_force
-                                            and bool(record["blocking_reasons"]))
-        else:
-            g = session.spec.geometry
-            explicit_3d = g is not None and g.physical_dimension == 3
-            record["expected_behavior"] = (record["parsed"] and not record["ready"]
-                                            and not record["failure"] and explicit_3d
-                                            and bool(record["blocking_reasons"]))
+        metrics = session_metrics(session)
+        metrics["calls"] = metrics.pop("model_calls")
+        metrics["local_cache_hits"] = metrics.pop("cache_hits")
+        record.update(metrics)
+        score = score_case(session, case, record)
+        score["blocking_reasons"] = score.pop("blockers")
+        record.update(score)
     except Exception as exc:
         record["failure"] = "runner_" + type(exc).__name__
     record["latency_s"] = round(monotonic()-began,2)

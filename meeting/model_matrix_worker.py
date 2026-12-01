@@ -7,34 +7,16 @@ Launch only through Experiment Lab (or `python -m meeting.model_matrix_worker ba
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
 from pathlib import Path
-import json
 import os
 import subprocess
 import sys
 import time
 
-from project import storage
+from project.storage import read_json_record as read, utc_now as stamp, write_json as save
 from meeting import benchmark as bench
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def read(path: Path) -> dict:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def stamp() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def save(path: Path, payload: dict):
-    storage.write_json(path, payload)
 
 
 def setup_model(deployment: str):
@@ -101,10 +83,6 @@ def wait_for(fid: str, seconds: int = 210):
 
 
 def measure(form, case: str, elapsed: float) -> dict:
-    from project.lbracket import assess_spec
-    from project.solver.lbracket2d.config import case_config
-    from project.workflow import ready_to_try
-
     session = form.session
     result = dict(
         fid=form.fid,
@@ -126,79 +104,11 @@ def measure(form, case: str, elapsed: float) -> dict:
     if session is None:
         return result
 
-    result["parsed"] = bool(session.parse_completed)
-    result["ready"] = bool(ready_to_try(session))
-    result["failure"] = (
-        session.failure.code if session.failure
-        else (form.error or "")
-    )
-    result["usage"] = [
-        u.model_dump(mode="json") for u in session.usage
-    ]
-    result["input_tokens"] = sum(
-        u.input_tokens for u in session.usage
-    )
-    result["output_tokens"] = sum(
-        u.output_tokens for u in session.usage
-    )
-    result["model_calls"] = len(session.usage)
-    result["cache_hits"] = sum(
-        bool(u.cache_hit) for u in session.usage
-    )
-
-    assessment = (
-        assess_spec(session.spec)
-        if session.parse_completed else None
-    )
-    issues = assessment.issues if assessment else []
-    result["blockers"] = list(dict.fromkeys(
-        [i.description for i in issues if i.blocking]
-        + [
-            i.description for i in session.review.issues
-            if i.blocking
-        ]
-    ))
-
-    if case not in bench.NEGATIVE:
-        actual = assessment.config if assessment else None
-        expected = case_config(case)
-        result["mismatches"] = (
-            [
-                f for f in bench.FIELDS
-                if not bench.same(
-                    getattr(actual, f), getattr(expected, f)
-                )
-            ]
-            if actual is not None else list(bench.FIELDS)
-        )
-        result["fidelity"] = not result["mismatches"]
-        result["expected_behavior"] = bool(
-            result["ready"] and result["fidelity"]
-        )
-
-    elif case == "missing_force":
-        no_fabrication = all(
-            load.magnitude is None
-            for load in session.spec.loads
-        )
-        result["expected_behavior"] = bool(
-            result["parsed"]
-            and not result["ready"]
-            and not result["failure"]
-            and no_fabrication
-            and result["blockers"]
-        )
-
-    elif case == "unsupported_3d":
-        g = session.spec.geometry
-        result["expected_behavior"] = bool(
-            result["parsed"]
-            and not result["ready"]
-            and not result["failure"]
-            and g is not None
-            and g.physical_dimension == 3
-            and result["blockers"]
-        )
+    result.update(bench.session_metrics(session, fallback_failure=form.error or ""))
+    result["usage"] = [u.model_dump(mode="json") for u in session.usage]
+    result.update(bench.score_case(session, case, result))
+    # Matrix records historically remove duplicate descriptions; CLI records do not.
+    result["blockers"] = list(dict.fromkeys(result["blockers"]))
 
     return result
 

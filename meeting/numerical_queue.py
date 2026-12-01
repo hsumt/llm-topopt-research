@@ -9,36 +9,23 @@ Launched automatically by the Experiment Lab.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-import json
 import math
 import os
 import sys
 import time
 
 from project import storage
+from project.storage import read_json_record as read, utc_now as now
 from meeting import benchmark as bench
 
 ROOT = Path(__file__).resolve().parents[1]
 _LAUNCH_LOCK = Lock()
 
 
-def read(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
 def write(path: Path, **values) -> None:
     storage.write_json(path, values)
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def same_config(a, b) -> bool:

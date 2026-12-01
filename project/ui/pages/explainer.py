@@ -19,20 +19,11 @@ st.caption(
 # Searchable formulation picker with experiment separation.
 # Does not delete or change any saved formulation.
 
-import json
-
 from project import storage
+from project.storage import read_json_record as read_record
 
 LAB = core.ROOT / "artifacts" / "model_matrix"
 PINS_FILE = core.ROOT / "artifacts" / "ui_state" / "explainer_pins.json"
-
-
-def read_record(path):
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 @st.cache_data(ttl=15, show_spinner=False)
