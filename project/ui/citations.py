@@ -15,8 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]   # repository root (/app in the container)
 MAX_LINES = 60
 CONTEXT = 4
-_RULE_FILES = {"assess": ("project/lbracket.py",), "merge": ("project/lbracket.py",),
-               "ui": ("project/ui/api.py",), "apply": ("project/workflow.py", "project/trace.py")}
+_RULE_FILES = {"assess": ("project/formulation/validation.py",), "merge": ("project/formulation/validation.py",),
+               "ui": ("project/services/formulations.py",), "apply": ("project/formulation/workflow.py", "project/evidence/trace.py")}
 _DICT_ENTRY = re.compile(r'^\s*"[\w.]+":\s*[("]')   # a description table entry, not the code that applies a rule
 
 
@@ -68,6 +68,8 @@ def rule(rule_id: str | None) -> dict | None:
             name, location = rule_id.split("@", 1)
             file, line = location.rsplit(":", 1)
             path, recorded = f"project/{file}", int(line) - 1
+            if file == "lbracket.py":
+                path = "project/formulation/validation.py"
             lines = (ROOT / path).read_text().splitlines()
             call = f'add("{name.split(".", 1)[1]}"'
             if not (0 <= recorded < len(lines) and call in lines[recorded]):

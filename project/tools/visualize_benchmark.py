@@ -1,3 +1,4 @@
+'A centralized tool for generating plots through Windows PWRSHL Local Access Repo'
 from pathlib import Path
 
 import numpy as np

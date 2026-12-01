@@ -3,7 +3,9 @@ import hashlib
 
 import streamlit as st
 
-from project.ui import api, routes
+from project.services import formulations as api
+from project.services import runs as run_api
+from project.ui import routes
 from project.ui.components import diagnostics, spec_view
 from project.ui.components.spec_view import md
 
@@ -29,12 +31,12 @@ def _run_line(approval, entry) -> None:
     if formulation is None or formulation.approval_id != approval.approval_id:
         st.caption("A later approval replaced this one for the next run of this formulation.")
         return
-    actions = api.run_actions(fid)
+    actions = run_api.run_actions(fid)
     if actions["can_run"]:
         if st.button("Run this plan", key=f"run_{fid}", type="primary", icon=":material/play_arrow:",
                      help="Starts the solver on exactly this plan. Each approval starts at most one run."):
             try:
-                api.launch(fid, approval.approval_id)
+                run_api.launch(fid, approval.approval_id)
             except (ValueError, RuntimeError, OSError) as error:
                 st.error(str(error))
             else:
@@ -45,7 +47,7 @@ def _run_line(approval, entry) -> None:
 
 
 def _recorded(aid: str) -> None:
-    approval = api.get_approval(aid)
+    approval = run_api.get_approval(aid)
     if approval is None:
         st.title("Approval")
         st.write("This page shows a recorded approval. Open one from Jobs.")
@@ -81,7 +83,7 @@ def _review(fids: list[str]) -> None:
                 diagnostics.status_badge(formulation.state)
                 st.caption(f"id {fid}")
             if formulation.state == "approved":
-                actions = api.run_actions(fid)
+                actions = run_api.run_actions(fid)
                 if not actions["can_reapprove"]:
                     st.info("Its approved plan is running. It is left out; approve it again after the run ends.")
                     _open(fid)
@@ -105,7 +107,7 @@ def _review(fids: list[str]) -> None:
                 "MPI processes", min_value=1, max_value=api.MAX_RANKS, value=1, step=1, key=f"ranks_{fid}",
                 help="Parallel solver processes."))
             try:
-                entry = api.plan_entry(fid, iterations, ranks)
+                entry = run_api.plan_entry(fid, iterations, ranks)
             except (ValueError, RuntimeError) as error:
                 st.warning(f"{error} It is left out.")
                 _open(fid)
@@ -140,9 +142,9 @@ def _review(fids: list[str]) -> None:
     if allowed and (run_now or record_only):
         try:
             if run_now:
-                aid, outcomes = api.approve_and_run(items, approver)
+                aid, outcomes = run_api.approve_and_run(items, approver)
             else:
-                aid, outcomes = api.approve(items, approver), {}
+                aid, outcomes = run_api.approve(items, approver), {}
         except (ValueError, RuntimeError) as error:
             st.error(str(error))
             return

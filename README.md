@@ -347,6 +347,13 @@ code layers rebuild, so this is quick.
 ./docker/compose up --build -d
 ```
 
+## Running Verification Suite
+I've also added a Backend Verification test suite that allows the user to test the repository for correctness after major changes are made. This helps when any AI development happens in parallel.
+
+```bash
+python -m project.solver.structural2d.verify_backend
+```
+
 The solver packages (DOLFINx, PETSc, ParaLeSTO) exist only inside the image, so VS Code
 marks those imports as unresolved. This is expected.
 
@@ -356,7 +363,3 @@ MIT (see `LICENSE`). The vendored ParaLeSTO sources under `_external/pyparalesto
 Apache-2.0.
 
 
-
-python -m streamlit run project/app.py \
-  --server.address 0.0.0.0 \
-  --server.port 8501

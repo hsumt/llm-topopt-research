@@ -8,8 +8,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from project import ai
-from project.ai_errors import ModelCallError
+from project.agents import client as ai
+from project.agents.errors import ModelCallError
 from pydantic import BaseModel
 
 
@@ -81,7 +81,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(cm.exception.code, "missing_claude_foundry_config")
 
     def test_fresh_subprocess_models_route_separately(self):
-        code = 'from project import ai; print(ai.MODEL + "::" + ai._transport())'
+        code = 'from project.agents import client as ai; print(ai.MODEL + "::" + ai._transport())'
         for model, expected in (("gpt-6-astra", "azure_openai"), ("claude-opus-5-5", "azure_claude")):
             env = os.environ.copy()
             env.update({"FORMULATION_PROVIDER": "azure", "FORMULATION_MODEL": model, "FORMULATION_CLAUDE_TRANSPORT": "foundry"})

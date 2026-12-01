@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import streamlit as st
 
-from meeting import explainer_core as core
-from project import trace
-from project.ui import api, routes
+from project.services import explanation as core
+from project.evidence import trace
+from project.services import formulations as api
+from project.ui import routes
 
 st.title("ATO · Explain decisions")
 st.caption(
@@ -19,20 +20,11 @@ st.caption(
 # Searchable formulation picker with experiment separation.
 # Does not delete or change any saved formulation.
 
-import json
-
 from project import storage
+from project.storage import read_json_record as read_record
 
 LAB = core.ROOT / "artifacts" / "model_matrix"
 PINS_FILE = core.ROOT / "artifacts" / "ui_state" / "explainer_pins.json"
-
-
-def read_record(path):
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 @st.cache_data(ttl=15, show_spinner=False)
@@ -468,7 +460,7 @@ if form.state not in {
     )
 
 else:
-    from project import ai
+    from project.agents import client as ai
 
     if (
         source_model

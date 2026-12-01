@@ -18,7 +18,10 @@ import sys
 
 import streamlit as st
 
-from project.solver.lbracket2d.composer import (
+from project.solver.process import numerical_environment
+from project.solver.results import read_history
+
+from project.solver.structural2d.composer import (
     two_patch_demo,
     validate_patches,
 )
@@ -313,7 +316,7 @@ if st.button(
         "-X",
         "faulthandler",
         "-m",
-        "project.solver.lbracket2d.main",
+        "project.solver.structural2d.main",
         "--config",
         str(config_path),
         "--output",
@@ -322,22 +325,7 @@ if st.button(
         str(int(iterations)),
     ]
 
-    # Numerical subprocesses do not need API credentials.
-    env = os.environ.copy()
-
-    for key in tuple(env):
-        if key.endswith("_API_KEY") or key in {
-            "ANTHROPIC_API_KEY",
-            "AZURE_OPENAI_ENDPOINT",
-            "AZURE_CLAUDE_ENDPOINT",
-        }:
-            env.pop(key, None)
-
-    env.update({
-        "OMP_NUM_THREADS": "1",
-        "OPENBLAS_NUM_THREADS": "1",
-        "MKL_NUM_THREADS": "1",
-    })
+    env = numerical_environment()
 
     try:
         with log_path.open(
@@ -449,21 +437,7 @@ def results():
         )
 
     if historyfile.exists():
-        data = []
-
-        for line in historyfile.read_text(
-            encoding="utf-8"
-        ).splitlines():
-            bits = line.split()
-
-            if len(bits) == 4:
-                try:
-                    data.append((
-                        int(bits[0]),
-                        *(float(x) for x in bits[1:]),
-                    ))
-                except ValueError:
-                    pass
+        data = read_history(historyfile)
 
         if data:
             i, vol, compliance, stress = data[-1]

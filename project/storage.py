@@ -10,6 +10,15 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def read_json_record(path: Path) -> dict:
+    """Read an optional JSON object; absent, invalid or non-object records are empty."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def canonical(data) -> str:
     """One JSON text per value: sorted keys, no whitespace, no NaN."""
     return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
