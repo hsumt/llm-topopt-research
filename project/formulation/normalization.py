@@ -1,4 +1,8 @@
-"""Lossless normalization of explicitly specified L-bracket solver inputs.
+"""
+Sometimes the LLM describes the correct engineering intent using a representation that does not match the solver-facing convention. 
+Normalization attempts to reconcile certain known differences without changing the intended problem.
+
+This applies a limited collection of deterministic corrections to expressions from Pydantic formulation/models.py ProblemSpecs.
 
 The model sometimes returns an interval for ``load_patch``, whose schema instead
 requires a scalar HEIGHT. Convert the interval only if it describes the supported

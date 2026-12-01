@@ -4,7 +4,7 @@ Run: python -m project.tools.bundle_repo
 Preview Python paths: python -m project.tools.bundle_repo --list-python
 Bundle Python: python -m project.tools.bundle_repo --python
 Exclude paths or quoted globs: --exclude 'private/*' --exclude project/experiments/local.py
-Add individual approved files: --include INSTALL.md --include .gitignore
+Add individual approved files: --include docs/ATO_ARCHITECTURE.md --include .gitignore
 Only tracked, permitted files can be included. Review before uploading.
 """
 from __future__ import annotations

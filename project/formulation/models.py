@@ -1,3 +1,10 @@
+"""Defines the typed engineering specification and the records for review, clarification, revision and model usage.
+ Pydantic validates structure, but a structurally valid specification is not necessarily physically valid or supported. This fact is determined later.
+ ln. 4 - 113 -  Engineering Problem Representation
+ ln. 114 - 185 - State of the Workflow
+ - Session additionally preserves the original request, review, revisions, model usage and failure state.
+ - ProblemSpec is the engineering problem
+"""
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
