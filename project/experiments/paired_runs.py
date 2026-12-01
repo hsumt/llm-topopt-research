@@ -2,19 +2,9 @@
 From repo root: python -m project.experiments.paired_runs audit_results.json [--approve NAME]
 No model calls; no solver changes; never approves a mismatched or blocked configuration.
 """
-import argparse, csv, json, os, time, uuid
+import argparse, csv, json, time, uuid
 from pathlib import Path
 from datetime import datetime, timezone
-from contextlib import contextmanager
-
-@contextmanager
-def numerical_environment():
-    # Do not expose model credentials to the numerical subprocess.
-    keys=[k for k in os.environ if k.endswith('_API_KEY') or k in ('AZURE_OPENAI_KEY','AZURE_AI_KEY','AZURE_AI_FOUNDRY_KEY')]
-    saved={k:os.environ.pop(k) for k in keys}
-    try: yield
-    finally: os.environ.update(saved)
-
 def read(p): return json.loads(p.read_text())
 
 def main():
@@ -59,9 +49,8 @@ def main():
     for trial,plan,manual,baseline in plans:
         fid=trial['fid']; row={'trial':trial['trial'],'case':trial['case'],'model':trial['model'],'fid':fid,'manual_dir':str(manual),'plan_hash':plan.plan_hash,'status':'not_started'}
         try:
-            with numerical_environment():
-                approval=run_api.approve([(fid,100,1,plan.plan_hash)],args.approve)
-                run=run_api.launch(fid,approval)
+            approval=run_api.approve([(fid,100,1,plan.plan_hash)],args.approve)
+            run=run_api.launch(fid,approval)
             row['approval_id']=approval; row['run_id']=run
             # The execution service places the job inside a family directory.
             matches=list((execution.ARTIFACTS/'runs').glob('*/'+run))

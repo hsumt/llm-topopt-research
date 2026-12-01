@@ -64,6 +64,9 @@ as new source versions.
 
 This is an organization change. It does not alter unit conversion, supported physics,
 solver settings, readiness scoring, convergence reporting, or scientific findings.
-Benchmark definitions still share the solver config module; result reading and
-numerical subprocess management have additional consolidation opportunities. The
+Shared numerical helpers in `project/solver/process.py` and `results.py`
+filter worker environments and read the solver convergence history. Completed MPI
+comparisons use strict history validation; live displays tolerate incomplete files.
+This is not a numerical convergence or feasibility assessment. Benchmark definitions
+still share the solver config module. The
 original upstream-derived FEA functions are retained for provenance pending review.

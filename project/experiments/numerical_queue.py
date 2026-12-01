@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from threading import Lock
-import os
 import sys
 import time
 
@@ -19,9 +17,9 @@ from project import storage
 from project.storage import read_json_record as read, utc_now as now
 from project.experiments import benchmark as bench
 from project.experiments.metrics import same_config
+from project.solver.results import read_history
 
 ROOT = Path(__file__).resolve().parents[2]
-_LAUNCH_LOCK = Lock()
 
 
 def write(path: Path, **values) -> None:
@@ -62,23 +60,7 @@ def eligible(job: dict, result: dict) -> tuple[bool, str]:
 
 def logged_metrics(run_dir: Path, config: dict) -> dict:
     """Raw final recorded optimizer state, not physics verification."""
-    path = run_dir / "solver" / "convergence.txt"
-    rows = []
-
-    try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            parts = line.split()
-            if len(parts) != 4:
-                continue
-            try:
-                rows.append((
-                    int(parts[0]),
-                    *(float(value) for value in parts[1:])
-                ))
-            except ValueError:
-                continue
-    except OSError:
-        pass
+    rows = read_history(run_dir / "solver" / "convergence.txt")
 
     if not rows:
         return {"evaluations_recorded": 0}
@@ -180,22 +162,7 @@ def execute_one(folder: Path, batch: dict):
             batch["numerical"]["approver"],
         )
 
-        # Numerical subprocesses do not need model credentials.
-        # Protect the temporary environment change with a lock.
-        with _LAUNCH_LOCK:
-            secrets = {
-                key: os.environ.pop(key)
-                for key in list(os.environ)
-                if key.endswith("_API_KEY")
-                or key in (
-                    "AZURE_OPENAI_ENDPOINT",
-                    "AZURE_CLAUDE_ENDPOINT",
-                )
-            }
-            try:
-                run_id = run_api.launch(fid, approval_id)
-            finally:
-                os.environ.update(secrets)
+        run_id = run_api.launch(fid, approval_id)
 
         form_status = read(
             api.FORMULATIONS / fid / "status.json"

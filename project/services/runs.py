@@ -13,6 +13,7 @@ from project.services import execution
 from project.services.execution import run_plan
 from project.formulation.models import Session
 from project.solver.structural2d.config import Structural2DConfig
+from project.solver.results import read_history
 from project.services.formulations import (
     APPROVALS, _ID, _lock, _read, _dir, _set_status, _load_session,
     Precheck, PlanEntry, Approval, Formulation, get, precheck, trace,
@@ -91,15 +92,9 @@ def run_info(fid: str) -> dict | None:
     if run_dir is None:
         return None
     state = execution.run_status(run_dir)
-    rows = []
-    try:
-        for line in (run_dir / "solver" / "convergence.txt").read_text().splitlines()[1:]:
-            parts = line.split()
-            if len(parts) == 4:
-                rows.append({"iteration": int(parts[0]), "volume_fraction": float(parts[1]),
-                             "compliance": float(parts[2]), "stress_pnorm_pa": float(parts[3])})
-    except (OSError, ValueError):
-        pass
+    rows = [{"iteration": i, "volume_fraction": volume, "compliance": compliance,
+             "stress_pnorm_pa": stress}
+            for i, volume, compliance, stress in read_history(run_dir / "solver" / "convergence.txt")]
     summary = _read(run_dir / "solver" / "summary.json")
     frames = []
     try:

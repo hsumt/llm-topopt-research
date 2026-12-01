@@ -1,5 +1,4 @@
 from project.evidence import trace
-from project.agents.client import parse_problem, resolve_answers, review_problem
 from project.agents.errors import ModelCallError, classify_error
 from project.formulation.validation import MAX_QUESTIONS, assess_spec, combine_review
 from project.formulation.models import ModelFailure, ProblemSpec, Resolution, Review, Revision, Session
@@ -105,6 +104,7 @@ def start_session(request: str, context: str | None = None) -> Session:
                        spec=ProblemSpec(name=UNPARSED_NAME), review=Review(),
                        parse_completed=False)
     try:
+        from project.agents.client import parse_problem
         spec, parse_usage = parse_problem(request, context)
     except Exception as error:
         return _failed(fallback, "parse", error)
@@ -125,6 +125,7 @@ def answer_questions(session: Session, answers: dict[str, str]) -> Session:
         return session
     session = session.model_copy(update={"pending_answers": dict(answers)})
     try:
+        from project.agents.client import resolve_answers
         resolution, resolve_usage = resolve_answers(
             session.spec, session.review, answers,
             original_request=session.original_request, context=session.context,
@@ -167,6 +168,7 @@ def _review(session: Session) -> Session:
     """Run the reviewer on the session's spec and merge its review with the code check."""
     candidate = Session.model_validate(session.model_dump())
     try:
+        from project.agents.client import review_problem
         review, review_usage = review_problem(candidate.spec,
                                              original_request=candidate.original_request,
                                              context=candidate.context, revisions=candidate.revisions,

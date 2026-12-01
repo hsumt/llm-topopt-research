@@ -15,6 +15,7 @@ import uuid
 
 from project.formulation.models import Session
 from project.storage import canonical, digest, utc_now, write_json
+from project.solver.process import numerical_environment
 
 ARTIFACTS = Path(__file__).resolve().parents[2] / "artifacts"
 PVBATCH = Path("/opt/paraview/bin/pvbatch")
@@ -110,10 +111,7 @@ def launch_run(session: Session, *, max_iterations: int, ranks: int, approver: s
         "scope": "Execute this configuration for the recorded iteration budget.",
     })
     _set_status(run_dir, state="starting", started_at=utc_now())
-    environment = os.environ.copy()
-    environment.update({"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"})
-    # Numerical workers do not need access to the model credential.
-    environment.pop("ANTHROPIC_API_KEY", None)
+    environment = numerical_environment()
     try:
         with (run_dir / "worker.log").open("w") as output:
             worker = subprocess.Popen(
@@ -172,7 +170,7 @@ def _render_paraview(run_dir: Path) -> dict:
         return {"state": "unavailable", "reason": f"{PVBATCH} not found; mount a ParaView install at /opt/paraview."}
     _set_status(run_dir, step=RENDERING_STEP)
     script = Path(__file__).resolve().parents[1] / "solver" / "structural2d" / "render_paraview.py"
-    environment = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    environment = numerical_environment()
     try:
         with (run_dir / "paraview.log").open("w") as output:
             result = subprocess.run([str(PVBATCH), "--opengl-window-backend", "OSMesa", str(script),
@@ -208,7 +206,8 @@ def _worker(run_dir: Path) -> int:
             command = ["mpiexec", "-n", str(plan["mpi_ranks"]), *command]
         _set_status(run_dir, state="running", command=command)
         with (run_dir / "solver.log").open("w") as output:
-            result = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=False)
+            result = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT,
+                                    env=numerical_environment(), check=False)
         paraview = _render_paraview(run_dir) if result.returncode == 0 else {"state": "skipped", "reason": "solver failed"}
         state = "completed" if result.returncode == 0 else "failed"
         _set_status(run_dir, state=state, returncode=result.returncode, finished_at=utc_now(),

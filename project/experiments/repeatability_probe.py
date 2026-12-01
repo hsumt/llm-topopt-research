@@ -6,7 +6,6 @@ import argparse
 import csv
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,6 +16,7 @@ from uuid import uuid4
 
 import numpy as np
 from project.storage import canonical
+from project.solver.process import numerical_environment
 from project.experiments.metrics import density_errors, relative_difference
 
 FIELDS = ('volume_fraction', 'compliance', 'stress_pnorm_pa')
@@ -77,8 +77,7 @@ def main():
         metadata.append({'case': case, 'exact_serialized_input_match': canonical(manual['input']) == canonical(ai['input']),
                          'input_differences': {k: [manual['input'].get(k), ai['input'].get(k)] for k in sorted(manual['input'].keys() | ai['input'].keys()) if k not in manual['input'] or k not in ai['input'] or canonical(manual['input'][k]) != canonical(ai['input'][k])}})
     write(root / 'provenance.json', {'paired_sha256': hashlib.sha256(args.paired.read_bytes()).hexdigest(), 'repeats_per_input': args.repeats, 'timeout_seconds': args.timeout, 'git_head': subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(), 'source_sha256': {p.as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path('project/solver').rglob('*.py'))}, 'inputs': metadata})
-    env = {k:v for k,v in os.environ.items() if not any(s in k.upper() for s in ('API_KEY','TOKEN','SECRET','PASSWORD')) and not k.startswith(('AZURE_','ANTHROPIC_','OPENAI_','FORMULATION_'))}
-    env.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
+    env = numerical_environment()
     rows = []
     print('Output:', root, flush=True)
     print('Planned fresh runs:', len(refs)*2*args.repeats, flush=True)

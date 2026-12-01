@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .config import Structural2DConfig, case_config, case_spec, reference_cases
 from project.formulation.validation import assess_spec
+from project.solver.process import numerical_environment
 
 
 def verify_specs():
@@ -100,7 +101,7 @@ def verify_full_runs():
         with log.open("w") as handle:
             proc=subprocess.run([sys.executable,"-m","project.solver.structural2d.main",
                                  "--config",str(path),"--output",str(out),"--max-iterations","1"],
-                                stdout=handle,stderr=subprocess.STDOUT,check=False)
+                                stdout=handle,stderr=subprocess.STDOUT,env=numerical_environment(),check=False)
         if proc.returncode:
             print("FAIL integrated solver:",name,"exit",proc.returncode, "saved log",log)
             print("\n".join(log.read_text(errors="replace").splitlines()[-24:]))

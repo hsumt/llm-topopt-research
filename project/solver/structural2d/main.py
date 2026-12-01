@@ -489,7 +489,7 @@ def run(config: Structural2DConfig, output: Path, max_iterations: int) -> dict:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Run the 2-D plane-stress L-bracket level-set backend")
+    parser = argparse.ArgumentParser(description="Run the 2-D plane-stress structural level-set backend")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--config", type=Path, help="Validated SI JSON configuration")
     from .config import CASE_DESCRIPTIONS
