@@ -364,31 +364,31 @@ for source, association, filename in [
     print(f"Saved {filename}")
 
 
-# 16. Export topology evolution animation
+# # 16. Export topology evolution animation
 
-pv.Show(material, view)
-display.SetScalarBarVisibility(view, True)
+# pv.Show(material, view)
+# display.SetScalarBarVisibility(view, True)
 
-scene.UpdateAnimationUsingDataTimeSteps()
-scene.PlayMode = "Snap To TimeSteps"
-scene.AnimationTime = times[0]
+# scene.UpdateAnimationUsingDataTimeSteps()
+# scene.PlayMode = "Snap To TimeSteps"
+# scene.AnimationTime = times[0]
 
-pv.Render(view)
+# pv.Render(view)
 
-movie = output / "05_evolution.mp4"
+# movie = output / "05_evolution.mp4"
 
-pv.SaveAnimation(
-    str(movie),
-    view,
-    ImageResolution=[1920, 1080],
-    FrameRate=10,
-    FrameWindow=[0, len(times) - 1]
-)
+# pv.SaveAnimation(
+#     str(movie),
+#     view,
+#     ImageResolution=[1920, 1080],
+#     FrameRate=10,
+#     FrameWindow=[0, len(times) - 1]
+# )
 
-if not movie.exists() or movie.stat().st_size == 0:
-    raise RuntimeError("Animation export failed")
+# if not movie.exists() or movie.stat().st_size == 0:
+#     raise RuntimeError("Animation export failed")
 
-print("Saved 05_evolution.mp4")
+# print("Saved 05_evolution.mp4")
 
 
 # 17. Save the complete ParaView state

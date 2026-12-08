@@ -482,6 +482,23 @@ def run(config: Structural2DConfig, output: Path, max_iterations: int) -> dict:
                 "The five holes are initial design voids that may move, merge or close.",
             ],
         }
+        try:
+            from project.solver.visualization import write_convergence_figures
+
+            summary["artifacts"].update(
+                write_convergence_figures(
+                    output,
+                    expected_iterations=n_iter,
+                )
+            )
+            summary["visualization"] = {"status": "completed"}
+        except Exception as error:
+            summary["visualization"] = {
+                "status": "failed",
+                "error": f"{type(error).__name__}: {error}",
+            }
+            print(f"Visualization failed: {error}", flush=True)
+
         (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     else:
         summary = None
